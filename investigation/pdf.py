@@ -26,7 +26,7 @@ def render_pdf(inv: dict[str, Any]) -> bytes:
     pdf.add_page()
     w = pdf.epw
 
-    def para(text: str, size: int = 10, style: str = "", h: float = 5) -> None:
+    def para(text: str, size: float = 10, style: str = "", h: float = 5) -> None:
         pdf.set_font("Helvetica", style, size)
         pdf.multi_cell(w, h, _latin(text), new_x="LMARGIN", new_y="NEXT")
 
@@ -37,6 +37,22 @@ def render_pdf(inv: dict[str, Any]) -> bytes:
         para(f"Question: {rep['question']}", 10, "I")
     pdf.ln(2)
     para("Answer", 12, "B", 7)
+    plain = rep.get("plain")
+    if plain:
+        for v in plain["vessels"]:
+            para(v["headline"], 11, "B", 6)
+            for p in v["points"]:
+                label = f"{p['label']}. " if p.get("label") else ""
+                para(f"- {label}{p['text']} [{', '.join(p['claim_ids'][:3])}"
+                     f"{' +' + str(len(p['claim_ids']) - 3) if len(p['claim_ids']) > 3 else ''}]", 9.5)
+        if plain["glossary"]:
+            pdf.ln(1)
+            para("What the terms mean", 10, "B", 6)
+            for g in plain["glossary"]:
+                para(f"{g['term']}: {g['meaning']}", 8.5, "", 4.5)
+        para(plain["method"], 8, "I")
+        pdf.ln(2)
+        para("Technical detail for analysts", 11, "B", 6)
     para(rep["answer"]["narrative"])
     para(f"Source: {rep['answer']['narrative_source']}", 8, "I")
     for sec in rep["sections"]:

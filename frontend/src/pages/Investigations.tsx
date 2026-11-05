@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { BadgeCheck, CircleSlash, Download, FileSearch, Loader2, ShieldCheck, Sparkles } from "lucide-react";
-import { useState } from "react";
+import { AlertTriangle, BadgeCheck, ChevronDown, CircleCheck, CircleSlash, Download, FileSearch, Info, Loader2, ShieldCheck, Sparkles } from "lucide-react";
+import { Fragment, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, fmt, type Envelope, type S } from "../api";
 import { Card, CardHeader, Empty, ErrorBox, Segmented, Spinner } from "../ui";
@@ -14,6 +14,71 @@ interface Report {
   sections: { id: string; title: string; claim_ids: string[] }[]; claims: ClaimT[];
   evidence_table: { claim: string; validation: string; source: Record<string, unknown>; evidence_ids: string[] }[];
   validation_status: string; validation_counts: Record<string, number>; resolution?: { method: string };
+  plain?: Plain;
+}
+interface PlainPoint { group: "warnings" | "clean" | "context"; tone: "alert" | "ok" | "info"; label: string | null; text: string; claim_ids: string[] }
+interface Plain {
+  vessels: { mmsi: number; name: string; headline: string; headline_claim_ids: string[]; points: PlainPoint[] }[];
+  glossary: { term: string; meaning: string }[]; method: string;
+}
+
+function Cites({ ids }: { ids: string[] }) {
+  const shown = ids.slice(0, 3);
+  return (
+    <span className="ml-1 inline-flex flex-wrap gap-1 align-middle">
+      {shown.map((id) => <a key={id} href={`#${id}`} title="Open the verified fact behind this sentence" className="rounded-md bg-brand-100 px-1.5 py-0.5 font-mono text-[10px] text-brand-700 hover:bg-brand-200">{id}</a>)}
+      {ids.length > shown.length && <span className="rounded-md bg-ink/5 px-1.5 py-0.5 font-mono text-[10px] text-ink-3">+{ids.length - shown.length}</span>}
+    </span>
+  );
+}
+
+const TONE = {
+  alert: { icon: AlertTriangle, cls: "text-serious" },
+  ok: { icon: CircleCheck, cls: "text-good" },
+  info: { icon: Info, cls: "text-brand-500" },
+} as const;
+
+function PlainAnswer({ plain }: { plain: Plain }) {
+  return (
+    <div className="space-y-5">
+      {plain.vessels.map((v) => {
+        const groups = [
+          { id: "warnings", title: "What was flagged", items: v.points.filter((p) => p.group === "warnings") },
+          { id: "clean", title: "What looks normal", items: v.points.filter((p) => p.group === "clean") },
+          { id: "context", title: "Background", items: v.points.filter((p) => p.group === "context") },
+        ].filter((g) => g.items.length);
+        return (
+          <div key={v.mmsi}>
+            <p className="text-[17px] font-medium leading-relaxed text-ink">{v.headline}</p>
+            {groups.map((g) => (
+              <div key={g.id} className="mt-4">
+                <div className="label mb-1.5">{g.title}</div>
+                <ul className="space-y-2">
+                  {g.items.map((p, i) => {
+                    const T = TONE[p.tone];
+                    return (
+                      <li key={i} className="flex gap-2.5 rounded-2xl bg-white/80 px-3 py-2.5 text-[14px] leading-relaxed text-ink-2">
+                        <T.icon size={16} className={clsx("mt-0.5 shrink-0", T.cls)} />
+                        <span>{p.label && <b className="font-semibold text-ink">{p.label}. </b>}{p.text}<Cites ids={p.claim_ids} /></span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
+          </div>
+        );
+      })}
+      {plain.glossary.length > 0 && (
+        <div className="rounded-2xl border border-ink/5 bg-white/60 px-4 py-3">
+          <div className="label mb-1">What the terms mean</div>
+          <dl className="grid gap-x-4 gap-y-1 text-[13px] sm:grid-cols-[auto_1fr]">
+            {plain.glossary.map((g) => <Fragment key={g.term}><dt className="font-semibold text-ink">{g.term}</dt><dd className="text-ink-2">{g.meaning}</dd></Fragment>)}
+          </dl>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function Narrative({ text }: { text: string }) {
@@ -68,13 +133,29 @@ function ReportView({ inv }: { inv: Inv }) {
       </div>
       {r.question && <div className="mt-4 rounded-2xl bg-white px-4 py-3 text-sm italic text-ink-2">“{r.question}”</div>}
       <div className="mt-4 rounded-3xl bg-gradient-to-br from-brand-50 to-sky-50 p-5">
-        <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-brand-600"><Sparkles size={13} />Answer</div>
-        <Narrative text={r.answer.narrative} />
-        <div className="mt-2 text-[11px] text-ink-3">{r.answer.narrative_source}</div>
+        <div className="mb-3 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-brand-600"><Sparkles size={13} />Answer</div>
+        {r.plain ? (
+          <>
+            <PlainAnswer plain={r.plain} />
+            <details className="group mt-4 rounded-2xl border border-ink/5 bg-white/60 px-4 py-3">
+              <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[13px] font-medium text-ink-2">
+                <ChevronDown size={14} className="transition group-open:rotate-180" />Technical detail for analysts
+              </summary>
+              <div className="mt-2"><Narrative text={r.answer.narrative} /></div>
+              <div className="mt-2 text-[11px] text-ink-3">{r.answer.narrative_source}</div>
+            </details>
+            <div className="mt-2 text-[11px] text-ink-3">{r.plain.method}</div>
+          </>
+        ) : (
+          <>
+            <Narrative text={r.answer.narrative} />
+            <div className="mt-2 text-[11px] text-ink-3">{r.answer.narrative_source} · re-run this investigation for a plain-language answer</div>
+          </>
+        )}
       </div>
       {r.sections.map((s) => (
         <section key={s.id} className="mt-6">
-          <h3 className="label mb-2">{s.title}</h3>
+          <h3 className="label mb-2">{s.title}{s.id === r.sections[0]?.id ? " · verified facts" : ""}</h3>
           <div className="space-y-1.5">
             {s.claim_ids.map((id) => {
               const c = claims[id];

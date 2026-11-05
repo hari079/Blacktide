@@ -26,6 +26,7 @@ from psycopg.rows import dict_row
 from analytics.places import PlaceIndex
 from investigation import tools
 from investigation.claims import Claim, ClaimBook, ungrounded_numbers
+from investigation.plain import plain_answer
 from investigation.security import (
     AGENT_QUOTAS,
     AGENT_TIMEOUT_S,
@@ -50,6 +51,7 @@ FOCUS_WORDS = {
     "risk": ("risk", "suspicious", "danger", "threat"),
     "identity": ("name", "identity", "imo", "flag"),
     "spoofing": ("spoof", "fake", "false position", "jump", "teleport", "manipulat"),
+    "collision": ("collision", "collide", "near miss", "near-miss", "close call", "cpa"),
 }
 llm_breaker = CircuitBreaker(threshold=2, cooldown_s=300)
 
@@ -193,7 +195,8 @@ FOCUS_KINDS = {"ais_gap": ("ais gap", "gap", "reception gaps", "outage"), "rende
                "speed": ("speed",), "port_call": ("port call", "stops"), "risk": ("risk",),
                "identity": ("name", "imo", "identity", "destination"),
                "spoofing": ("position_jump", "position jump", "mmsi_collision", "imo_conflict", "identity_change",
-                            "implausible position jumps", "identity change")}
+                            "implausible position jumps", "identity change"),
+               "collision": ("collision_risk", "collision risk")}
 
 
 async def investigation_agent(env: Envelope, rt: Runtime) -> dict[str, Any]:
@@ -274,6 +277,7 @@ async def reporting_agent(env: Envelope, rt: Runtime) -> dict[str, Any]:
     return {"title": p["title"], "question": p.get("question"), "window": p["window"],
             "answer": {"focus": p["focus"], "claim_ids": p["answer_claim_ids"], "narrative": p["narrative"],
                        "narrative_source": p["narrative_source"]},
+            "plain": plain_answer(p["claims"], p["focus"], p["window"]["name"]),
             "sections": sections, "claims": p["claims"], "evidence_table": evidence,
             "validation_status": p["validation"]["status"], "validation_counts": p["validation"]["counts"]}
 

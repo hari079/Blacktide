@@ -134,6 +134,20 @@ async def data_quality(conn: Conn, v: dict[str, Any], start: datetime, end: date
 
 
 # -- analytics ---------------------------------------------------------------------------------
+_DETAIL_KEYS = ("other_mmsi", "duration_s", "duration_min", "distance_nm", "implied_speed_knots", "min_distance_nm",
+                "max_radius_nm", "field", "before", "after", "destination_port", "distance_to_port_nm", "ongoing")
+
+
+def evidence_detail(ev: dict[str, Any]) -> dict[str, Any]:
+    """The handful of evidence numbers a plain-language sentence needs, copied from the anomaly row."""
+    out = {k: ev[k] for k in _DETAIL_KEYS if ev.get(k) is not None}
+    cpa = ev.get("cpa") or {}
+    for k in ("cpa_nm", "tcpa_min", "current_distance_nm"):
+        if cpa.get(k) is not None:
+            out[k] = cpa[k]
+    return out
+
+
 async def analytics(conn: Conn, v: dict[str, Any], window: str, end: datetime, places: PlaceIndex) -> dict[str, Any]:
     m = v["mmsi"]
     src = {"agent": "analytics", "tool": "compute_vessel_analytics", "method": "aquatrace.trajectory.v1"}
@@ -164,7 +178,8 @@ async def analytics(conn: Conn, v: dict[str, Any], window: str, end: datetime, p
         by_type[a["type"]] = by_type.get(a["type"], 0) + 1
         summary = a["evidence"].get("summary", a["type"])
         claims.append(draft("anomaly", f"Anomaly #{a['id']} ({a['type']}, {a['severity']}, {a['status']}): {summary}",
-                            {"id": a["id"], "type": a["type"], "severity": a["severity"]},
+                            {"id": a["id"], "type": a["type"], "severity": a["severity"], "status": a["status"],
+                             "detail": evidence_detail(a["evidence"])},
                             {"type": "anomaly", "id": a["id"], "mmsi": m, "anomaly_type": a["type"],
                              "severity": a["severity"]}, {**asrc, "method": a["method"]}, "anomalies",
                             [f"anomaly:{a['id']}"]))
