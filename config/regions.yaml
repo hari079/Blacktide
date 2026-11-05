@@ -1,0 +1,46 @@
+# AISStream subscription regions.
+# Boxes are [[lat_min, lon_min], [lat_max, lon_max]] (AISStream order: lat, lon).
+# Only regions with `enabled: true` are subscribed. `global` is additionally
+# guarded by INGEST_ALLOW_GLOBAL=true because of message volume (>1,000 msg/s).
+#
+# Coverage note (measured 2026-11-04): AISStream relies on volunteer terrestrial
+# receivers. NW Europe is dense (~4 msg/s for the Channel box); Singapore/Malacca
+# measured ~0.15 msg/s. Low counts in a region are upstream coverage, not a bug.
+
+regions:
+  - id: singapore_malacca
+    name: Singapore Strait and Strait of Malacca
+    enabled: true
+    boxes:
+      - [[-1.5, 95.0], [7.0, 105.0]]
+
+  - id: hormuz
+    name: Strait of Hormuz and Gulf of Oman
+    enabled: true
+    boxes:
+      - [[22.0, 54.0], [27.5, 60.5]]
+
+  - id: english_channel
+    name: English Channel and Dover Strait
+    enabled: true
+    boxes:
+      - [[48.5, -6.0], [51.6, 2.6]]
+
+  - id: suez_red_sea
+    name: Suez Canal, Red Sea and Bab-el-Mandeb
+    enabled: true
+    boxes:
+      - [[12.0, 32.0], [31.5, 44.0]]
+
+  - id: india_west_coast
+    name: Indian Ocean, west coast of India
+    enabled: true
+    boxes:
+      - [[8.0, 66.0], [23.5, 77.5]]
+
+  - id: global
+    name: Global (high volume)
+    enabled: false
+    global: true
+    boxes:
+      - [[-90.0, -180.0], [90.0, 180.0]]

@@ -31,6 +31,12 @@ dependencies = [
   "spacy>=3.8,<4",
   "torch>=2.4,<3",
   "transformers>=4.40,<5",
+  "alembic>=1.13,<2",
+  "pyyaml>=6,<7",
+  "psycopg-pool>=3.2,<4",
+  "hnswlib>=0.8,<1",
+  "pyarrow>=15",
+  "fpdf2>=2.7,<3",
 ]
 
 [project.optional-dependencies]
@@ -59,6 +65,7 @@ packages = ["src/ship_analytics"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = [".", "src"]
 addopts = "-q"
 
 [tool.ruff]
@@ -74,3 +81,22 @@ ignore = ["E501"]
 python_version = "3.12"
 strict = true
 warn_unused_ignores = true
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.100",
+    "mypy>=1.13,<2",
+    "pytest>=8.3,<9",
+    "pytest-asyncio>=0.24,<1",
+    "ruff>=0.7,<1",
+    "types-pyyaml>=6.0.12.20261103",
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["ingest", "services", "ship_analytics", "analytics", "enrich", "models", "scripts"]
+
+[[tool.mypy.overrides]]
+# numpy/torch/sklearn return Any pervasively; keep the rest of strict mode for the ML package.
+module = ["models.*"]
+warn_return_any = false
+disallow_untyped_calls = false

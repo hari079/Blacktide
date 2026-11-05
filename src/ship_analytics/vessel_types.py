@@ -1,18 +1,16 @@
-"""Normalize AIS ship-type metadata and provide a stable fallback when it is absent."""
+"""Normalize AIS ship-type metadata. Unknown types stay unknown (``None``)."""
 
 from __future__ import annotations
 
 _KNOWN_TYPES = {"Cargo", "Tanker", "Passenger", "Fishing", "Military", "Pleasure", "Tug"}
-_FALLBACK_TYPES = ("Cargo", "Tanker", "Passenger", "Fishing", "Tug")
 
 
-def normalize_vessel_type(value: object | None, mmsi: int) -> str:
-    """Return an AIS type when present, otherwise a deterministic demo classification.
+def normalize_vessel_type(value: object | None, mmsi: int) -> str | None:
+    """Return an AIS type when present, otherwise ``None``.
 
-    AIS feeds frequently omit ship metadata on position reports. The fallback is
-    deterministic per MMSI (rather than random) so a vessel does not change
-    type between dashboard refreshes; it is only used when the source gives no
-    usable classification.
+    AIS position reports usually omit ship type; it arrives later via static
+    messages. A missing type is reported as unknown, never guessed. ``mmsi`` is
+    kept in the signature for caller compatibility.
     """
     raw = str(value or "").strip()
     if raw in _KNOWN_TYPES:
@@ -31,4 +29,4 @@ def normalize_vessel_type(value: object | None, mmsi: int) -> str:
             return "Fishing"
         if 50 <= code <= 59:
             return "Tug"
-    return _FALLBACK_TYPES[mmsi % len(_FALLBACK_TYPES)]
+    return None

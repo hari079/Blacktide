@@ -41,8 +41,13 @@ def events_from_jsonl(path: Path, shift_to_now: bool = False) -> Iterator[AisEve
         )
 
 
-def publish(path: Path, rate_per_second: float, loop: bool, shift_to_now: bool = False) -> None:
+def publish(path: Path, rate_per_second: float, loop: bool, shift_to_now: bool = False, force: bool = False) -> None:
     settings = get_settings()
+    if settings.data_mode != "simulated" and not force:
+        raise RuntimeError(
+            f"Replay rejected: DATA_MODE is '{settings.data_mode}'. "
+            "To run simulated replay, set SHIP_DATA_MODE=simulated in your environment or use --allow-simulated."
+        )
     ensure_topics(settings.kafka_brokers)
     producer_config = {
         "bootstrap.servers": settings.kafka_brokers,
@@ -65,10 +70,11 @@ def publish(path: Path, rate_per_second: float, loop: bool, shift_to_now: bool =
     while True:
         count = 0
         for event in events_from_jsonl(path, shift_to_now):
+            simulated_event = event.model_copy(update={"source": "simulated"})
             producer.produce(
                 "ais.raw",
-                key=str(event.mmsi),
-                value=event.model_dump_json(),
+                key=str(simulated_event.mmsi),
+                value=simulated_event.model_dump_json(),
             )
             producer.poll(0)
             count += 1
@@ -85,10 +91,11 @@ def main() -> None:
     parser.add_argument("--rate", type=float, default=5.0, help="events per second")
     parser.add_argument("--loop", action="store_true")
     parser.add_argument("--shift-to-now", action="store_true", help="shift historical sample timestamps into the current live window")
+    parser.add_argument("--allow-simulated", action="store_true", help="allow simulated replay even if SHIP_DATA_MODE is not simulated")
     args = parser.parse_args()
     if args.rate <= 0:
         parser.error("--rate must be greater than zero")
-    publish(args.file, args.rate, args.loop, args.shift_to_now)
+    publish(args.file, args.rate, args.loop, args.shift_to_now, force=args.allow_simulated)
 
 
 if __name__ == "__main__":

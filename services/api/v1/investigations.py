@@ -1,0 +1,139 @@
+"""``/api/v1/investigations``: grounded, independently validated investigation reports (Phase 8)."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import uuid
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
+from investigation.agents import run_investigation
+from investigation.pdf import render_pdf
+from pydantic import BaseModel, Field, model_validator
+
+from services.api.v1.auth import Analyst, Viewer
+from services.api.v1.common import Envelope, make_meta
+from services.api.v1.config import get_api_settings
+from services.api.v1.db import fetch_all, fetch_one, get_conn, pool_connection
+from services.api.v1.queries import DBConn
+
+router = APIRouter(prefix="/api/v1/investigations", tags=["investigations"])
+Conn = Annotated[DBConn, Depends(get_conn)]
+_running: set[asyncio.Task[None]] = set()
+
+
+class InvestigationIn(BaseModel):
+    question: str | None = Field(default=None, max_length=1000,
+                                 examples=["Did 235070805 show signs of spoofing or go dark?"])
+    mmsi: list[int] | None = Field(default=None, max_length=5)
+    window: Literal["6h", "24h", "7d"] = "24h"
+
+    @model_validator(mode="after")
+    def _target(self) -> InvestigationIn:
+        if not self.question and not self.mmsi:
+            raise ValueError("give a question, an mmsi list, or both")
+        return self
+
+
+class InvestigationOut(BaseModel):
+    id: str
+    status: Literal["running", "validated", "blocked", "failed"]
+    created_by: str
+    question: str | None
+    mmsi: list[int] | None
+    window: str
+    created_at: str
+    completed_at: str | None
+    error: str | None
+    report: dict[str, Any] | None = Field(description="Released only when every claim was verified")
+    validation: dict[str, Any] | None
+    trace: list[dict[str, Any]]
+
+
+def _out(r: dict[str, Any]) -> InvestigationOut:
+    validated = r["status"] == "validated"
+    validation = r["validation"]
+    if validation and not validated:
+        validation = {k: validation[k] for k in ("status", "counts", "blocking", "method") if k in validation}
+    return InvestigationOut(
+        id=str(r["id"]), status=r["status"], created_by=r["created_by"], question=r["question"], mmsi=r["mmsi"],
+        window=r["window_name"], created_at=r["created_at"].isoformat(),
+        completed_at=r["completed_at"].isoformat() if r["completed_at"] else None, error=r["error"],
+        report=r["report"] if validated else None, validation=validation, trace=r["trace"] or [])
+
+
+async def _execute(inv_id: str, body: InvestigationIn) -> None:
+    result = await run_investigation(get_api_settings().database_url, inv_id, body.question, body.mmsi, body.window)
+    async with pool_connection() as conn:
+        await conn.execute("""
+            UPDATE investigations SET status = %s, report = %s, validation = %s, trace = %s, error = %s,
+                   mmsi = COALESCE(%s, mmsi), completed_at = now() WHERE id = %s""",
+            (result["status"], json.dumps(result.get("report"), default=str), json.dumps(result.get("validation"), default=str),
+             json.dumps(result.get("trace", []), default=str), result.get("error"), result.get("mmsi"), inv_id))
+        await conn.execute("INSERT INTO audit_log (actor, action, entity, entity_id, details) VALUES (%s, %s, %s, %s, %s)",
+                           ("system", "investigation.completed", "investigation", inv_id,
+                            json.dumps({"status": result["status"], "counts": (result.get("validation") or {}).get("counts")})))
+
+
+@router.post("", response_model=Envelope[InvestigationOut], status_code=202,
+             summary="Start an investigation (question and/or MMSIs); grounded claims, independently validated")
+async def create(principal: Analyst, conn: Conn, body: InvestigationIn,
+                 wait: Annotated[bool, Query(description="block until finished (<= 120 s)")] = False
+                 ) -> Envelope[InvestigationOut]:
+    inv_id = str(uuid.uuid4())
+    await conn.execute("""INSERT INTO investigations (id, created_by, question, mmsi, window_name, status)
+                          VALUES (%s, %s, %s, %s, %s, 'running')""",
+                       (inv_id, principal.subject, body.question, body.mmsi, body.window))
+    await conn.execute("INSERT INTO audit_log (actor, action, entity, entity_id, details) VALUES (%s, %s, %s, %s, %s)",
+                       (principal.subject, "investigation.create", "investigation", inv_id,
+                        json.dumps(body.model_dump())))
+    task = asyncio.create_task(_execute(inv_id, body))
+    _running.add(task)
+    task.add_done_callback(_running.discard)
+    if wait:
+        try:
+            await asyncio.wait_for(asyncio.shield(task), 120)
+        except TimeoutError:
+            pass
+    row = await fetch_one(conn, "SELECT * FROM investigations WHERE id = %s", (inv_id,))
+    assert row
+    return Envelope[InvestigationOut](data=_out(row), meta=make_meta("derived", method="aquatrace.investigation.v1"))
+
+
+@router.get("", response_model=Envelope[list[InvestigationOut]], summary="Recent investigations")
+async def list_(_: Viewer, conn: Conn, limit: Annotated[int, Query(ge=1, le=100)] = 20
+                ) -> Envelope[list[InvestigationOut]]:
+    rows = await fetch_all(conn, "SELECT * FROM investigations ORDER BY created_at DESC LIMIT %s", (limit,))
+    return Envelope[list[InvestigationOut]](data=[_out(r) for r in rows], meta=make_meta("derived"))
+
+
+@router.get("/{investigation_id}", response_model=Envelope[InvestigationOut], summary="Investigation status / report")
+async def get(_: Viewer, conn: Conn, investigation_id: uuid.UUID) -> Envelope[InvestigationOut]:
+    row = await fetch_one(conn, "SELECT * FROM investigations WHERE id = %s", (str(investigation_id),))
+    if not row:
+        raise HTTPException(status_code=404, detail="investigation not found")
+    notes = []
+    if row["status"] == "blocked":
+        notes.append("Report withheld: the validator found claims that do not match the database (see "
+                     "validation.blocking).")
+    return Envelope[InvestigationOut](data=_out(row), meta=make_meta("derived", notes=notes))
+
+
+@router.get("/{investigation_id}/export", summary="Export a validated report as JSON or PDF",
+            responses={200: {"content": {"application/pdf": {}, "application/json": {}}},
+                       409: {"description": "Not validated (running, blocked or failed)"}})
+async def export(_: Viewer, conn: Conn, investigation_id: uuid.UUID,
+                 format: Literal["json", "pdf"] = "json") -> Response:  # noqa: A002
+    row = await fetch_one(conn, "SELECT * FROM investigations WHERE id = %s", (str(investigation_id),))
+    if not row:
+        raise HTTPException(status_code=404, detail="investigation not found")
+    if row["status"] != "validated":
+        raise HTTPException(status_code=409, detail=f"only validated reports can be exported (status: {row['status']})")
+    inv = {"id": str(row["id"]), "report": row["report"], "validation": row["validation"]}
+    if format == "pdf":
+        return Response(render_pdf(inv), media_type="application/pdf",
+                        headers={"Content-Disposition": f'attachment; filename="investigation-{row["id"]}.pdf"'})
+    return Response(json.dumps(inv, default=str, indent=2), media_type="application/json",
+                    headers={"Content-Disposition": f'attachment; filename="investigation-{row["id"]}.json"'})

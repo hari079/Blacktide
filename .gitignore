@@ -16,3 +16,7 @@ data/processed/
 data/models/
 !.gitkeep
 
+data/photo_cache/
+data/photos/
+artifacts/
+data/reference/

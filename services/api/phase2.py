@@ -2,7 +2,6 @@
 
 from datetime import datetime, timedelta
 
-import numpy as np
 import pandas as pd
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from sqlalchemy import text
@@ -423,48 +422,16 @@ async def websocket_advanced_updates(websocket: WebSocket):
 
             # Process client message
             if data == "request_ml_analysis":
+                # No ML pipeline is wired to live data yet (Phase 7); never report invented figures.
                 await websocket.send_json({
                     "type": "ml_analysis_response",
-                    "data": {
-                        "model_status": "trained",
-                        "anomalies_detected": 42,
-                        "route_clusters": 15,
-                        "confidence_scores": [0.95, 0.87, 0.92],
-                    },
+                    "data": {"model_status": "not_available", "anomalies_detected": None,
+                             "route_clusters": None, "confidence_scores": None},
                     "timestamp": datetime.utcnow().isoformat(),
                 })
 
     except WebSocketDisconnect:
         pass
-
-
-def _generate_ml_anomalies_sample(
-    threshold: float,
-    limit: int,
-    mmsi: int | None,
-) -> list[dict]:
-    """Generate sample ML anomalies for demonstration."""
-    anomalies = []
-    anomaly_types = ["speed_anomaly", "course_anomaly", "position_anomaly", "behavior_anomaly"]
-
-    for i in range(min(limit, 20)):
-        anomalies.append({
-            "anomaly_id": f"ml_anomaly_{i+1:04d}",
-            "mmsi": mmsi or 100000000 + i,
-            "event_time": datetime.utcnow() - timedelta(hours=i),
-            "anomaly_type": anomaly_types[i % len(anomaly_types)],
-            "severity": _calculate_severity_from_threshold(threshold, i),
-            "ml_score": round(np.random.uniform(-1.0, 1.0), 3),
-            "explanation": f"Isolation Forest detected {anomaly_types[i % len(anomaly_types)]} with score {np.random.uniform(-1.0, 1.0):.3f}",
-            "model_version": "isolation_forest_v1.0",
-            "feature_contribution": {
-                "speed": np.random.uniform(-0.5, 0.5),
-                "course": np.random.uniform(-0.3, 0.3),
-                "time": np.random.uniform(-0.2, 0.2),
-            },
-        })
-
-    return anomalies
 
 
 def _calculate_severity_from_threshold(threshold: float, index: int) -> str:

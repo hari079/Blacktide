@@ -2,6 +2,7 @@
 
 import asyncio
 import sys
+from typing import Any
 
 from psycopg import AsyncConnection
 from psycopg.rows import dict_row
@@ -14,7 +15,7 @@ if sys.platform == "win32" and hasattr(asyncio, "WindowsSelectorEventLoopPolicy"
 
 async def connection() -> AsyncConnection[dict[str, object]]:
     settings = get_settings()
-    kwargs: dict[str, object] = {}
+    kwargs: dict[str, Any] = {}
     if settings.pg_sslmode:
         kwargs["sslmode"] = settings.pg_sslmode
     if settings.pg_ssl_root_cert:

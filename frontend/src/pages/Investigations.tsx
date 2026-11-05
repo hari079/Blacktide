@@ -1,0 +1,159 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import clsx from "clsx";
+import { BadgeCheck, CircleSlash, Download, FileSearch, Loader2, ShieldCheck, Sparkles } from "lucide-react";
+import { useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { api, fmt, type Envelope, type S } from "../api";
+import { Card, CardHeader, Empty, ErrorBox, Segmented, Spinner } from "../ui";
+
+type Inv = S["InvestigationOut"];
+interface ClaimT { id: string; kind: string; text: string; section: string; evidence_ids: string[]; explanation?: string | null; source: Record<string, unknown> }
+interface Report {
+  title: string; question: string | null; window: { start: string; end: string; name: string };
+  answer: { narrative: string; narrative_source: string; claim_ids: string[]; focus: string[] };
+  sections: { id: string; title: string; claim_ids: string[] }[]; claims: ClaimT[];
+  evidence_table: { claim: string; validation: string; source: Record<string, unknown>; evidence_ids: string[] }[];
+  validation_status: string; validation_counts: Record<string, number>; resolution?: { method: string };
+}
+
+function Narrative({ text }: { text: string }) {
+  const parts = text.split(/(\[C\d+\])/g);
+  return (
+    <p className="text-[15px] leading-relaxed text-ink">
+      {parts.map((p, i) => /^\[C\d+\]$/.test(p)
+        ? <a key={i} href={`#${p.slice(1, -1)}`} className="mx-0.5 rounded-md bg-brand-100 px-1.5 py-0.5 font-mono text-[11px] text-brand-700 hover:bg-brand-200">{p.slice(1, -1)}</a>
+        : <span key={i}>{p}</span>)}
+    </p>
+  );
+}
+
+function ReportView({ inv }: { inv: Inv }) {
+  const [pdfBusy, setPdfBusy] = useState(false);
+  if (inv.status === "running") return <Spinner label="Agents are working: data quality, analytics, route intelligence, validation…" />;
+  if (inv.status === "failed") return <ErrorBox error={inv.error ?? "Investigation failed"} />;
+  if (inv.status === "blocked" || !inv.report) {
+    return (
+      <div className="space-y-3">
+        <div className="flex items-center gap-2 text-critical"><CircleSlash size={18} /> <b>Report withheld by the validator</b></div>
+        <p className="text-sm text-ink-2">These claims did not match the database, so nothing was released:</p>
+        <pre className="max-h-80 overflow-auto rounded-2xl bg-ink/[0.03] p-3 font-mono text-xs">{JSON.stringify(inv.validation?.blocking ?? inv.validation, null, 2)}</pre>
+      </div>
+    );
+  }
+  const r = inv.report as unknown as Report;
+  const claims = Object.fromEntries(r.claims.map((c) => [c.id, c]));
+  const status = Object.fromEntries(r.evidence_table.map((e) => [e.claim, e.validation]));
+  const exportPdf = async () => {
+    setPdfBusy(true);
+    try {
+      const blob = await api<Blob>(`/investigations/${inv.id}/export`, { query: { format: "pdf" } });
+      const url = URL.createObjectURL(blob);
+      Object.assign(document.createElement("a"), { href: url, download: `investigation-${inv.id}.pdf` }).click();
+      URL.revokeObjectURL(url);
+    } finally { setPdfBusy(false); }
+  };
+  return (
+    <div>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-semibold tracking-tight">{r.title}</h2>
+          <div className="mt-1 text-xs text-ink-3">{fmt.time(r.window.start)} → {fmt.time(r.window.end)} · {r.resolution?.method}</div>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-good/10 px-3 py-1.5 text-xs font-semibold text-good">
+            <ShieldCheck size={14} />Validated · {r.validation_counts.verified ?? 0}/{r.claims.length} claims verified
+          </span>
+          <button className="link-btn" onClick={exportPdf} disabled={pdfBusy}><Download size={13} />{pdfBusy ? "Exporting…" : "PDF"}</button>
+        </div>
+      </div>
+      {r.question && <div className="mt-4 rounded-2xl bg-white px-4 py-3 text-sm italic text-ink-2">“{r.question}”</div>}
+      <div className="mt-4 rounded-3xl bg-gradient-to-br from-brand-50 to-sky-50 p-5">
+        <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-brand-600"><Sparkles size={13} />Answer</div>
+        <Narrative text={r.answer.narrative} />
+        <div className="mt-2 text-[11px] text-ink-3">{r.answer.narrative_source}</div>
+      </div>
+      {r.sections.map((s) => (
+        <section key={s.id} className="mt-6">
+          <h3 className="label mb-2">{s.title}</h3>
+          <div className="space-y-1.5">
+            {s.claim_ids.map((id) => {
+              const c = claims[id];
+              return (
+                <div id={id} key={id} className="flex gap-3 rounded-2xl border border-ink/5 bg-white px-3 py-2 target:ring-2 target:ring-brand-400">
+                  <span className="mt-0.5 font-mono text-[11px] text-ink-3">{id}</span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm">{c.text}</div>
+                    {c.explanation && <div className="mt-0.5 text-xs text-ink-3">why: {c.explanation}</div>}
+                    <div className="mt-0.5 text-[11px] text-ink-3">{String(c.source.agent)} / {String(c.source.tool)}{c.evidence_ids.length ? ` · ${c.evidence_ids.join(", ")}` : ""}</div>
+                  </div>
+                  <span className={clsx("flex shrink-0 items-center gap-1 text-[11px] font-semibold", status[id] === "verified" ? "text-good" : "text-critical")}>
+                    <BadgeCheck size={14} />{status[id]}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ))}
+      <div className="mt-6 text-xs text-ink-3">{inv.trace.length} signed agent messages · every claim was re-queried by the independent validator before release.</div>
+    </div>
+  );
+}
+
+export default function Investigations() {
+  const { id } = useParams();
+  const nav = useNavigate();
+  const qc = useQueryClient();
+  const [question, setQuestion] = useState("");
+  const [mmsi, setMmsi] = useState("");
+  const [window, setWindow] = useState<"6h" | "24h" | "7d">("24h");
+  const list = useQuery({ queryKey: ["investigations"], queryFn: () => api<Envelope<Inv[]>>("/investigations", { query: { limit: 30 } }) });
+  const current = useQuery({
+    enabled: !!id, queryKey: ["investigation", id],
+    queryFn: () => api<Envelope<Inv>>(`/investigations/${id}`),
+    refetchInterval: (q) => (q.state.data?.data.status === "running" ? 1500 : false),
+  });
+  const create = useMutation({
+    mutationFn: () => api<Envelope<Inv>>("/investigations", { method: "POST", query: { wait: true }, body: JSON.stringify({
+      question: question || undefined, mmsi: mmsi ? mmsi.split(/[ ,]+/).filter(Boolean).map(Number) : undefined, window }) }),
+    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["investigations"] }); nav(`/investigations/${r.data.id}`); },
+  });
+  return (
+    <div className="grid gap-5 lg:grid-cols-12">
+      <div className="space-y-5 lg:col-span-4">
+        <Card>
+          <CardHeader title="New Investigation" sub="Grounded answers only: no claim is released unless the validator re-verifies it" right={<FileSearch className="text-brand-500" size={20} />} />
+          <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
+            <textarea className="input min-h-24" placeholder="e.g. Did WATCHDOG show signs of spoofing or go dark?" value={question} onChange={(e) => setQuestion(e.target.value)} />
+            <input className="input" placeholder="MMSI(s), optional — comma separated" value={mmsi} onChange={(e) => setMmsi(e.target.value)} />
+            <Segmented value={window} onChange={setWindow} options={[{ value: "6h", label: "6 h" }, { value: "24h", label: "24 h" }, { value: "7d", label: "7 days" }]} />
+            <button className="btn-primary w-full" disabled={create.isPending || (!question && !mmsi)}>
+              {create.isPending ? <><Loader2 size={15} className="animate-spin" />Agents investigating…</> : "Run investigation"}
+            </button>
+            {create.error && <ErrorBox error={create.error} />}
+          </form>
+        </Card>
+        <Card>
+          <CardHeader title="History" right={<span />} />
+          {list.isLoading ? <Spinner /> : (list.data?.data ?? []).length === 0 ? <Empty>No investigations yet.</Empty> : (
+            <div className="space-y-1.5">
+              {list.data!.data.map((i) => (
+                <Link key={i.id} to={`/investigations/${i.id}`} className={clsx("block rounded-2xl px-3 py-2 text-sm hover:bg-brand-50/60", i.id === id && "bg-brand-50")}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate">{i.question ?? `MMSI ${i.mmsi?.join(", ")}`}</span>
+                    <span className={clsx("shrink-0 text-[11px] font-semibold capitalize", i.status === "validated" ? "text-good" : i.status === "running" ? "text-brand-600" : "text-critical")}>{i.status}</span>
+                  </div>
+                  <div className="text-[11px] text-ink-3">{fmt.ago(i.created_at)} · {i.created_by}</div>
+                </Link>
+              ))}
+            </div>
+          )}
+        </Card>
+      </div>
+      <Card className="lg:col-span-8">
+        {!id ? <Empty>Run an investigation or pick one from the history.</Empty> :
+          current.isLoading ? <Spinner /> : current.error ? <ErrorBox error={current.error} /> : <ReportView inv={current.data!.data} />}
+      </Card>
+    </div>
+  );
+}

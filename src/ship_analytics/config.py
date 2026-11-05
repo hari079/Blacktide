@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     aisstream_reconnect_seconds: int = 5
     log_level: str = "INFO"
     environment: str = "local"
+    data_mode: str = "live"  # "live" or "simulated"
     api_token: str | None = None
 
     # Required secrets (no fallbacks).

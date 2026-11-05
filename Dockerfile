@@ -37,7 +37,7 @@ RUN pip install --no-cache-dir --index-url https://pypi.org/simple \
         "numpy>=2.0,<3" \
         "sentence-transformers>=3.0,<4" \
         "spacy>=3.8,<4" \
-        "transformers>=4.40,<5"
+        "transformers>=4.40,<5"         "alembic>=1.13,<2"         "pyyaml>=6,<7"         "psycopg-pool>=3.2,<4"         "hnswlib>=0.8,<1"         "pyarrow>=15"         "fpdf2>=2.7,<3"
 
 RUN python -m spacy download en_core_web_sm
 
@@ -60,6 +60,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
 WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
 COPY services ./services
+COPY ingest ./ingest
+COPY analytics ./analytics
+COPY enrich ./enrich
+COPY models ./models
+COPY investigation ./investigation
+COPY assets ./assets
+COPY config ./config
+COPY db/alembic ./db/alembic
+COPY alembic.ini ./
 COPY data/sample ./data/sample
 
 # Run as an unprivileged user in production.

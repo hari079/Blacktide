@@ -1,5 +1,10 @@
 """Ship Analytics API - Real-time vessel tracking and anomaly detection."""
 
+import sys
+import asyncio
+if sys.platform == "win32" and hasattr(asyncio, "WindowsSelectorEventLoopPolicy"):
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
 import secrets
 import uuid
 from math import asin, atan2, cos, degrees, radians, sin
@@ -14,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from psycopg import AsyncConnection
 
 from services.api.phase2 import router as phase2_router
+from services.api.v1 import app as v1
 from services.websocket.handler import get_websocket_handler
 from ship_analytics.agents import get_orchestrator, get_registry
 from ship_analytics.config import get_settings
@@ -30,13 +36,15 @@ async def lifespan(app: FastAPI):
     app.state.registry = get_registry()
     app.state.orchestrator = get_orchestrator(app.state.registry)
     await app.state.registry.start_all()
-    yield
+    async with v1.pool_lifespan():
+        yield
     await app.state.registry.stop_all()
 
 
-app = FastAPI(title="Ship Analytics API", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="AquaTrace API", version="1.0.0", lifespan=lifespan)
 app.mount("/force-graph", StaticFiles(directory="services/force_graph", html=True), name="force-graph")
 app.include_router(phase2_router)
+v1.register(app)
 logger = get_logger("api")
 
 
@@ -52,13 +60,15 @@ async def request_context_and_auth(request: Request, call_next):
     cid = request.headers.get("x-correlation-id") or uuid.uuid4().hex
     set_correlation_id(cid)
     public_paths = {
-        "/health", "/docs", "/openapi.json", "/redoc", "/metrics", "/agents", "/agents/trace", "/favicon.ico",
+        "/health", "/api/v1/health", "/api/v1/health/ingestion", "/docs", "/openapi.json", "/redoc", "/metrics", "/agents", "/agents/trace", "/favicon.ico",
     }
     local_graph_data = (
         request.url.path == "/force-graph-data"
         and get_settings().environment.lower() in {"local", "development", "test"}
     )
-    if request.url.path in public_paths or request.url.path.startswith("/force-graph/") or local_graph_data:
+    # /api/v1 authenticates per route (JWT + roles, services/api/v1/auth.py).
+    if (request.url.path in public_paths or request.url.path.startswith("/force-graph/")
+            or local_graph_data or request.url.path.startswith(v1.V1_PREFIX)):
         response = await call_next(request)
         response.headers["X-Correlation-ID"] = cid
         return response
@@ -101,6 +111,8 @@ async def generic_exception_handler(request: Request, exc: Exception):
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: Request, exc: HTTPException):
     """Keep expected HTTP failures useful without exposing implementation details."""
+    if v1.is_v1(request):
+        return v1.v1_http_error(request, exc)
     cid = get_correlation_id()
     message = "service unavailable" if exc.status_code >= 500 else "request rejected"
     logger.warning("api request rejected status=%d path=%s", exc.status_code, request.url.path)
@@ -113,6 +125,8 @@ async def http_exception_handler(request: Request, exc: HTTPException):
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     """Avoid returning unbounded framework validation detail to clients."""
+    if v1.is_v1(request):
+        return v1.v1_validation_error(request, exc)
     cid = get_correlation_id()
     logger.info("invalid api request path=%s errors=%d", request.url.path, len(exc.errors()))
     return JSONResponse(
@@ -175,6 +189,7 @@ async def health() -> dict[str, str]:
             await cursor.execute("SELECT 1")
             await cursor.fetchone()
     except psycopg.Error as exc:
+        logger.error("DB health check error: %s", exc, exc_info=True)
         raise HTTPException(status_code=503, detail="database unavailable") from exc
     return {"status": "ok"}
 
@@ -561,3 +576,7 @@ async def kafka_offsets() -> dict[str, object]:
         return {"topic": "ais.raw", "partitions": partitions}
     finally:
         consumer.close()
+
+
+# CORS last so it wraps everything (preflight must not hit auth). Origins: CORS_ORIGINS.
+v1.add_cors(app)

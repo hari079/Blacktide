@@ -1,0 +1,255 @@
+"""Phase 8: signed agent messages, grounded claims, independent validation, API + export."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import time
+import uuid
+from collections.abc import AsyncIterator
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import httpx
+import psycopg
+import pytest
+import pytest_asyncio
+from investigation import security as sec
+from investigation.claims import Claim, ungrounded_numbers
+
+from analytics.geo import destination
+
+DSN = os.environ.get("INGEST_TEST_DATABASE_URL")
+ROOT = Path(__file__).resolve().parents[2]
+SECRET = "agent-test-secret-" + "z" * 32
+V = 232700001
+SERVICE = "inv-test-token"
+
+
+# -- security (no DB) -----------------------------------------------------------------------------
+@pytest.fixture
+def master(monkeypatch: pytest.MonkeyPatch) -> bytes:
+    monkeypatch.setenv("AGENT_SIGNING_SECRET", SECRET)
+    return sec.master_secret()
+
+
+def env(sender: str = "orchestrator", recipient: str = "validator", kind: str = "validate") -> sec.Envelope:
+    return sec.Envelope(sender, recipient, kind, "inv-1", {"claims": [1, 2, 3]})
+
+
+def test_signed_message_roundtrip_and_tampering(master: bytes) -> None:
+    v = sec.Verifier(master)
+    e = sec.sign(env(), sec.agent_key(master, "orchestrator"))
+    v.verify(e, "validator")
+    with pytest.raises(sec.SecurityError, match="replayed"):
+        v.verify(e, "validator")
+    t = sec.sign(env(), sec.agent_key(master, "orchestrator"))
+    t.payload["claims"].append(4)  # tampered after signing
+    with pytest.raises(sec.SecurityError, match="bad signature"):
+        sec.Verifier(master).verify(t, "validator")
+    forged = sec.sign(env(), sec.agent_key(master, "reporting"))  # signed with another agent's key
+    with pytest.raises(sec.SecurityError, match="bad signature"):
+        sec.Verifier(master).verify(forged, "validator")
+
+
+def test_allow_list_freshness_and_recipient(master: bytes) -> None:
+    bad_route = sec.sign(env("analytics", "validator", "validate"), sec.agent_key(master, "analytics"))
+    with pytest.raises(sec.SecurityError, match="may not send"):
+        sec.Verifier(master).verify(bad_route, "validator")
+    stale = env()
+    stale.ts = time.time() - 300
+    sec.sign(stale, sec.agent_key(master, "orchestrator"))
+    with pytest.raises(sec.SecurityError, match="stale"):
+        sec.Verifier(master).verify(stale, "validator")
+    with pytest.raises(sec.SecurityError, match="delivered to"):
+        sec.Verifier(master).verify(sec.sign(env(), sec.agent_key(master, "orchestrator")), "reporting")
+
+
+def test_circuit_breaker_and_quota() -> None:
+    cb = sec.CircuitBreaker(threshold=2, cooldown_s=60)
+    cb.failure()
+    assert cb.allow()
+    cb.failure()
+    assert not cb.allow() and cb.state == "open"
+    q = sec.Quota(2)
+    q.take(2)
+    with pytest.raises(sec.QuotaExceeded):
+        q.take()
+
+
+def test_master_secret_required(monkeypatch: pytest.MonkeyPatch) -> None:
+    for k in ("AGENT_SIGNING_SECRET", "JWT_SECRET", "SHIP_JWT_SECRET"):
+        monkeypatch.setenv(k, "short")
+    with pytest.raises(sec.SecurityError):
+        sec.master_secret()
+
+
+def test_ungrounded_numbers() -> None:
+    claims = [Claim("C1", "count", "12 position reports were received.", 12, {}, {}),
+              Claim("C2", "metric", "Maximum reported speed: 14.5 kn.", 14.5, {}, {})]
+    assert ungrounded_numbers("It sent 12 reports [C1] and peaked at 14.5 kn [C2].", claims) == set()
+    assert ungrounded_numbers("It sent 13 reports and loitered for 3 hours [C1].", claims) == {"13", "3"}
+
+
+# -- end-to-end on the test database ------------------------------------------------------------
+pytestmark_db = pytest.mark.skipif(not DSN, reason="INGEST_TEST_DATABASE_URL not set")
+
+
+def sql(q: str, *args: Any) -> list[tuple[Any, ...]]:
+    assert DSN
+    with psycopg.connect(DSN, autocommit=True) as conn:
+        cur = conn.execute(q, args or None)
+        return cur.fetchall() if cur.description else []
+
+
+@pytest.fixture(scope="module")
+def seeded() -> None:
+    if not DSN:
+        pytest.skip("INGEST_TEST_DATABASE_URL not set")
+    subprocess.run([sys.executable, "-m", "alembic", "-x", f"url={DSN}", "upgrade", "head"],
+                   cwd=ROOT, check=True, capture_output=True)
+    sql("TRUNCATE vessel_positions, vessel_latest, vessels, vessel_static_history, anomalies, risk_scores, "
+        "risk_history, investigations, port_calls, voyages, ports, api_users CASCADE")
+    now = sql("SELECT date_trunc('second', now())")[0][0]
+    sql("""INSERT INTO vessels (mmsi, name, imo, call_sign, vessel_class, flag_country, first_seen, last_seen)
+           VALUES (%s, 'NORTHERN TEST', 9074729, 'MTST1', 'cargo', 'United Kingdom', %s, %s)""",
+        V, now - timedelta(hours=3), now)
+    rows = []
+    for i in range(90):
+        t = now - timedelta(minutes=90 - i)
+        la, lo = destination(50.0, -2.0, 0, 12 * i / 60)
+        rows.append((V, t, t, la, lo, lo, la, 12.0, 0.0, i == 45))
+    with psycopg.connect(DSN, autocommit=True) as conn, conn.cursor() as cur:
+        cur.executemany("""INSERT INTO vessel_positions (mmsi, event_time, received_at, lat, lon, geom, sog_knots,
+                               cog_degrees, msg_type, suspect_jump, region, source)
+                           VALUES (%s, %s, %s, %s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography, %s, %s,
+                                   'PositionReport', %s, 'english_channel', 'aisstream')""", rows)
+    sql("""INSERT INTO anomalies (mmsi, type, severity, score, window_start, window_end, evidence, method)
+           VALUES (%s, 'position_jump', 'high', 0.9, %s, %s,
+                   '{"summary": "Moved 16 nm in 0.5 min", "rule": "implied speed > 60 kn"}', 'rule.position_jump.v1')""",
+        V, now - timedelta(minutes=46), now - timedelta(minutes=45))
+    sql("""INSERT INTO vessel_static_history (mmsi, observed_at, received_at, msg_type, name, destination)
+           VALUES (%s, %s, %s, 'ShipStaticData', 'NORTHERN TEST', 'ROTTERDAM')""",
+        V, now - timedelta(minutes=30), now - timedelta(minutes=30))
+
+
+@pytest.mark.asyncio
+async def test_investigation_validated_and_tamper_blocked(seeded: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    from investigation.agents import run_investigation
+    from investigation.validator import validate
+
+    assert DSN
+    monkeypatch.setenv("AGENT_SIGNING_SECRET", SECRET)
+    r = await run_investigation(DSN, str(uuid.uuid4()), "Did NORTHERN TEST spoof its position?", None, "24h")
+    assert r["status"] == "validated", r.get("validation", {}).get("blocking") or r.get("error")
+    rep = r["report"]
+    assert rep["resolution"]["vessels"] == [V] and "name match" in rep["resolution"]["method"]
+    kinds = {c["kind"] for c in rep["claims"]}
+    assert {"identity", "count", "position", "metric", "anomaly", "absence"} <= kinds
+    assert all(e["validation"] == "verified" for e in rep["evidence_table"])
+    jump = next(c for c in rep["claims"] if c["kind"] == "anomaly")
+    assert jump["evidence_ids"] and jump["explanation"].startswith("Rule/model: rule.position_jump.v1")
+    assert jump["id"] in rep["answer"]["claim_ids"]  # 'spoof' focus pulls the jump into the answer
+    assert any(c["text"].startswith("90 position reports") for c in rep["claims"])
+    assert any(c["text"].startswith("1 of these reports were flagged") for c in rep["claims"])
+    assert len([t for t in r["trace"] if t.get("kind") == "result"]) == 7 and not any("rejected" in t for t in r["trace"])
+
+    # The validator never trusts claim values: tamper with three claims and it blocks release.
+    claims = [Claim.from_dict(c) for c in rep["claims"]]
+    count = next(c for c in claims if c.verify.get("type") == "position_count" and not c.verify.get("suspect_jump"))
+    count.verify["expected"] = 91
+    ident = next(c for c in claims if c.verify.get("type") == "identity" and c.verify["field"] == "name")
+    ident.verify["value"] = "SOMEONE ELSE"
+    metric = next(c for c in claims if c.verify.get("metric") == "distance_nm")
+    metric.verify["value"] = metric.verify["value"] + 5
+    claims.append(Claim("C999", "metric", "An unverifiable statement.", 1, {"type": "vibes"}, {}))
+    async with await psycopg.AsyncConnection.connect(DSN, autocommit=True, row_factory=psycopg.rows.dict_row) as conn:
+        res = await validate(conn, claims)
+    assert res["status"] == "blocked"
+    bad = {b["claim"]: b["status"] for b in res["blocking"]}
+    assert bad == {count.id: "mismatch", ident.id: "mismatch", metric.id: "mismatch", "C999": "unsupported"}
+
+
+@pytest.mark.asyncio
+async def test_unknown_target_fails_cleanly(seeded: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    from investigation.agents import run_investigation
+
+    assert DSN
+    monkeypatch.setenv("AGENT_SIGNING_SECRET", SECRET)
+    r = await run_investigation(DSN, str(uuid.uuid4()), "What happened to the ghost ship?", None, "24h")
+    assert r["status"] == "failed" and "could not identify" in r["error"]
+
+
+@pytest.mark.asyncio
+async def test_llm_narrative_with_invented_numbers_is_rejected(seeded: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    from investigation import agents
+
+    from ship_analytics import llm
+
+    assert DSN
+    monkeypatch.setenv("AGENT_SIGNING_SECRET", SECRET)
+    monkeypatch.setenv("INVESTIGATION_LLM", "on")
+    monkeypatch.setattr(llm.LLMProvider, "__init__", lambda self: None)
+    monkeypatch.setattr(llm.LLMProvider, "chat", lambda self, s, u, temperature=0.2:
+                        "The vessel went dark for 7 hours near 51.2 N [C1].")
+    agents.llm_breaker.success()
+    r = await agents.run_investigation(DSN, str(uuid.uuid4()), None, [V], "24h")
+    assert r["status"] == "validated"
+    assert "rejected" in r["report"]["answer"]["narrative_source"]
+    assert "7 hours" not in r["report"]["answer"]["narrative"]
+
+
+# -- API ----------------------------------------------------------------------------------------
+@pytest_asyncio.fixture
+async def api(seeded: None, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[httpx.AsyncClient]:
+    from services.api.v1.app import create_app
+    from services.api.v1.auth import hash_password
+    from services.api.v1.config import get_api_settings
+    from services.api.v1.db import close_pool, open_pool
+
+    assert DSN
+    for k, v in {"DATABASE_URL": DSN, "AUTH_MODE": "enabled", "JWT_SECRET": "i" * 40, "API_TOKEN": SERVICE,
+                 "ENVIRONMENT": "test", "REALTIME_FEED": "false", "AGENT_SIGNING_SECRET": SECRET}.items():
+        monkeypatch.setenv(k, v)
+    get_api_settings.cache_clear()
+    sql("INSERT INTO api_users (username, password_hash, role) VALUES ('vee', %s, 'viewer') ON CONFLICT DO NOTHING",
+        hash_password("viewer-password-9"))
+    await open_pool()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app()), base_url="http://t",
+                                 timeout=120) as c:
+        yield c
+    await close_pool()
+    get_api_settings.cache_clear()
+
+
+@pytest.mark.asyncio
+async def test_api_create_get_export(api: httpx.AsyncClient) -> None:
+    h = {"Authorization": f"Bearer {SERVICE}"}
+    r = await api.post("/api/v1/investigations?wait=true", headers=h,
+                       json={"mmsi": [V], "question": "any signs of going dark?", "window": "24h"})
+    assert r.status_code == 202
+    d = r.json()["data"]
+    assert d["status"] == "validated" and d["report"]["validation_status"] == "validated" and d["trace"]
+    inv = d["id"]
+    got = (await api.get(f"/api/v1/investigations/{inv}", headers=h)).json()["data"]
+    assert got["report"]["claims"] == d["report"]["claims"]
+    pdf = await api.get(f"/api/v1/investigations/{inv}/export", headers=h, params={"format": "pdf"})
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF") and len(pdf.content) > 2000
+    js = await api.get(f"/api/v1/investigations/{inv}/export", headers=h)
+    assert js.json()["report"]["title"].startswith("Investigation: NORTHERN TEST")
+    assert sql("SELECT count(*) FROM audit_log WHERE entity_id = %s AND action LIKE 'agent.%%'", inv)[0][0] >= 14
+
+    blocked = str(uuid.uuid4())
+    sql("""INSERT INTO investigations (id, created_by, window_name, status, report, validation)
+           VALUES (%s, 'x', '24h', 'blocked', '{"secret": 1}', '{"status": "blocked", "counts": {"mismatch": 1},
+                   "blocking": [{"claim": "C1"}]}')""", blocked)
+    b = (await api.get(f"/api/v1/investigations/{blocked}", headers=h)).json()
+    assert b["data"]["report"] is None and b["data"]["validation"]["blocking"] and "withheld" in b["meta"]["notes"][0]
+    assert (await api.get(f"/api/v1/investigations/{blocked}/export", headers=h)).status_code == 409
+
+    tok = (await api.post("/api/v1/auth/token", json={"username": "vee", "password": "viewer-password-9"})).json()
+    vh = {"Authorization": f"Bearer {tok['access_token']}"}
+    assert (await api.post("/api/v1/investigations", headers=vh, json={"mmsi": [V]})).status_code == 403
+    assert (await api.post("/api/v1/investigations", headers=h, json={})).status_code == 422

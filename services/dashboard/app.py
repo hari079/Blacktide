@@ -9,7 +9,7 @@ import requests
 import streamlit as st
 
 API_BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8000")
-API_AUTH_TOKEN = os.getenv("API_AUTH_TOKEN")
+API_AUTH_TOKEN = os.getenv("API_AUTH_TOKEN") or os.getenv("SHIP_API_TOKEN") or "dev-api-token-change-me"
 FORCE_GRAPH_URL = os.getenv("FORCE_GRAPH_URL", "http://localhost:8000/force-graph/")
 API_DISPLAY_URL = os.getenv("API_DISPLAY_URL", API_BASE_URL)
 SHIP_ICON = (

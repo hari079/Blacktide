@@ -1,6 +1,7 @@
 services:
   postgres:
-    image: postgis/postgis:16-3.5
+    # PostgreSQL 16 + TimescaleDB + PostGIS. Schema is managed by Alembic (`migrate` service).
+    image: timescale/timescaledb-ha:pg16
     environment:
       POSTGRES_DB: ship
       POSTGRES_USER: ship
@@ -8,8 +9,7 @@ services:
     ports:
       - "127.0.0.1:5433:5432"
     volumes:
-      - postgres-data:/var/lib/postgresql/data
-      - ./db/init:/docker-entrypoint-initdb.d:ro
+      - timescale-data:/home/postgres/pgdata
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ship -d ship"]
       interval: 5s
@@ -42,12 +42,82 @@ services:
       timeout: 10s
       retries: 20
 
+  migrate:
+    image: ship-analytics:production
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: alembic upgrade head
+    environment:
+      DATABASE_URL: postgresql://ship:ship_dev_password@postgres:5432/ship
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  ingest:
+    # Live AISStream -> validation -> TimescaleDB. Regions: config/regions.yaml.
+    image: ship-analytics:production
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: python -m ingest
+    environment:
+      DATABASE_URL: postgresql://ship:ship_dev_password@postgres:5432/ship
+      AISSTREAM_API_KEY: ${AISSTREAM_API_KEY:-${SHIP_AISSTREAM_API_KEY:?Set AISSTREAM_API_KEY in .env}}
+      DATA_MODE: live
+      REGIONS_FILE: config/regions.yaml
+      INGEST_ALLOW_GLOBAL: ${INGEST_ALLOW_GLOBAL:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  enrich:
+    # Photo + public-source enrichment (Wikidata/Commons), outside the API request path.
+    image: ship-analytics:production
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: python -m enrich
+    environment:
+      DATABASE_URL: postgresql://ship:ship_dev_password@postgres:5432/ship
+      PHOTO_CACHE_DIR: /app/data/photo_cache
+      PHOTO_USER_AGENT: ${PHOTO_USER_AGENT:-AquaTrace/0.1 (https://github.com/hari079/AquaTrace; vessel photo enrichment)}
+    volumes:
+      - photo-cache:/app/data/photo_cache
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  analytics-worker:
+    # Phase 6: baselines, detectors, voyages/port calls. Never runs in the API request path.
+    image: ship-analytics:production
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: python -m analytics.worker
+    environment:
+      DATABASE_URL: postgresql://ship:ship_dev_password@postgres:5432/ship
+      REGIONS_FILE: config/regions.yaml
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    volumes:
+      # Phase 7: trained models (python -m models.train) and the coastline reference.
+      - ./artifacts:/app/artifacts:ro
+      - ./data/reference:/app/data/reference:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
   api:
     image: ship-analytics:production
     build:
       context: .
       dockerfile: Dockerfile
-    command: uvicorn services.api.main:app --host 0.0.0.0 --port 8000
+    command: uvicorn services.api.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=*
     environment:
       SHIP_DATABASE_URL: postgresql://ship:ship_dev_password@postgres:5432/ship
       SHIP_KAFKA_BROKERS: kafka:9092
@@ -58,11 +128,22 @@ services:
       SHIP_LLM_MODEL: ${SHIP_LLM_MODEL:-qwen2.5:3b}
       SHIP_LLM_BASE_URL: ${SHIP_LLM_BASE_URL:-http://host.docker.internal:11434}
       SHIP_LLM_API_KEY: ${SHIP_LLM_API_KEY:-}
+      AUTH_MODE: ${AUTH_MODE:-enabled}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      AGENT_SIGNING_SECRET: ${AGENT_SIGNING_SECRET:-}
+      INVESTIGATION_LLM: ${INVESTIGATION_LLM:-off}
+      PHOTOS_DIR: /app/data/photos
+      PHOTO_CACHE_DIR: /app/data/photo_cache
+    volumes:
+      - photo-cache:/app/data/photo_cache:ro
+      - ./data/photos:/app/data/photos:ro
+      - ./artifacts:/app/artifacts:ro
+      - ./data/reference:/app/data/reference:ro
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
 
   dashboard:
     image: ship-analytics:production
@@ -80,7 +161,9 @@ services:
     depends_on:
       - api
 
+  # Legacy Kafka -> Spark path. Superseded by `ingest`; start with `--profile legacy-stream`.
   spark:
+    profiles: ["legacy-stream"]
     build:
       context: .
       dockerfile: Dockerfile.spark
@@ -105,6 +188,7 @@ services:
       - spark-checkpoints-v2:/opt/ship/checkpoints
 
   producer:
+    profiles: ["legacy-stream"]
     image: ship-analytics:production
     build:
       context: .
@@ -136,6 +220,9 @@ services:
     restart: unless-stopped
 
 volumes:
+  timescale-data:
+  photo-cache:
+  # Old PostGIS-only volume (held the 6-row replay sample). Kept so nothing is lost; unused.
   postgres-data:
   spark-checkpoints:
   spark-checkpoints-v2:

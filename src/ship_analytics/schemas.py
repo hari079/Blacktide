@@ -8,7 +8,7 @@ class AisEvent(BaseModel):
     """Canonical, source-neutral AIS event exchanged on Kafka topics."""
 
     event_id: str = Field(min_length=8, max_length=200)
-    source: Literal["replay", "aisstream", "marine_cadastre"]
+    source: Literal["replay", "aisstream", "marine_cadastre", "simulated"]
     mmsi: int = Field(ge=100_000_000, le=999_999_999)
     event_time: datetime
     ingested_at: datetime

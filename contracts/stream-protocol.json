@@ -1,0 +1,736 @@
+{
+  "components": {
+    "schemas": {
+      "AnomalyCreatedMsg": {
+        "properties": {
+          "anomaly": {
+            "additionalProperties": true,
+            "title": "Anomaly",
+            "type": "object"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "ts": {
+            "title": "Ts",
+            "type": "string"
+          },
+          "type": {
+            "const": "anomaly_created",
+            "default": "anomaly_created",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "ts",
+          "anomaly"
+        ],
+        "title": "AnomalyCreatedMsg",
+        "type": "object"
+      },
+      "AnomalyRef": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "mmsi": {
+            "title": "Mmsi",
+            "type": "integer"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "mmsi",
+          "type",
+          "severity"
+        ],
+        "title": "AnomalyRef",
+        "type": "object"
+      },
+      "AuthMsg": {
+        "properties": {
+          "token": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Token",
+            "type": "string"
+          },
+          "type": {
+            "const": "auth",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "token"
+        ],
+        "title": "AuthMsg",
+        "type": "object"
+      },
+      "ClientMessage": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/SubscribeMsg"
+          },
+          {
+            "$ref": "#/components/schemas/AuthMsg"
+          },
+          {
+            "$ref": "#/components/schemas/SimpleClientMsg"
+          }
+        ]
+      },
+      "Cluster": {
+        "properties": {
+          "cell": {
+            "title": "Cell",
+            "type": "string"
+          },
+          "classes": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Classes",
+            "type": "object"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "lat": {
+            "description": "mean latitude of members",
+            "title": "Lat",
+            "type": "number"
+          },
+          "lon": {
+            "title": "Lon",
+            "type": "number"
+          }
+        },
+        "required": [
+          "cell",
+          "lat",
+          "lon",
+          "count",
+          "classes"
+        ],
+        "title": "Cluster",
+        "type": "object"
+      },
+      "DeltaMsg": {
+        "properties": {
+          "anomalies": {
+            "items": {
+              "$ref": "#/components/schemas/AnomalyRef"
+            },
+            "title": "Anomalies",
+            "type": "array"
+          },
+          "clusters": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Cluster"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "full replacement, cluster mode only",
+            "title": "Clusters"
+          },
+          "pending": {
+            "description": "updates held back by throttling/payload cap, sent next",
+            "title": "Pending",
+            "type": "integer"
+          },
+          "removed": {
+            "description": "MMSIs that left the bbox, stopped matching, or went stale",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Removed",
+            "type": "array"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "ts": {
+            "title": "Ts",
+            "type": "string"
+          },
+          "type": {
+            "const": "delta",
+            "default": "delta",
+            "title": "Type",
+            "type": "string"
+          },
+          "updates": {
+            "items": {
+              "$ref": "#/components/schemas/VesselUpdate"
+            },
+            "title": "Updates",
+            "type": "array"
+          }
+        },
+        "required": [
+          "seq",
+          "ts",
+          "updates",
+          "removed",
+          "anomalies",
+          "pending"
+        ],
+        "title": "DeltaMsg",
+        "type": "object"
+      },
+      "ErrorMsg": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "type": {
+            "const": "error",
+            "default": "error",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "detail"
+        ],
+        "title": "ErrorMsg",
+        "type": "object"
+      },
+      "Filters": {
+        "properties": {
+          "class": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "vessel classes",
+            "title": "Class"
+          },
+          "mmsi": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Mmsi"
+          },
+          "seen_within_minutes": {
+            "default": 30,
+            "maximum": 1440,
+            "minimum": 1,
+            "title": "Seen Within Minutes",
+            "type": "integer"
+          }
+        },
+        "title": "Filters",
+        "type": "object"
+      },
+      "HelloMsg": {
+        "properties": {
+          "limits": {
+            "$ref": "#/components/schemas/Limits"
+          },
+          "protocol": {
+            "const": "aquatrace.stream.v1",
+            "default": "aquatrace.stream.v1",
+            "title": "Protocol",
+            "type": "string"
+          },
+          "server_time": {
+            "title": "Server Time",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "type": {
+            "const": "hello",
+            "default": "hello",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "server_time",
+          "subject",
+          "limits"
+        ],
+        "title": "HelloMsg",
+        "type": "object"
+      },
+      "IngestionStatusMsg": {
+        "properties": {
+          "instances": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Instances",
+            "type": "array"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "degraded",
+              "down"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "ts": {
+            "title": "Ts",
+            "type": "string"
+          },
+          "type": {
+            "const": "ingestion_status",
+            "default": "ingestion_status",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "ts",
+          "status",
+          "instances"
+        ],
+        "title": "IngestionStatusMsg",
+        "type": "object"
+      },
+      "Limits": {
+        "properties": {
+          "batch_interval_s": {
+            "title": "Batch Interval S",
+            "type": "number"
+          },
+          "cluster_below_zoom": {
+            "title": "Cluster Below Zoom",
+            "type": "number"
+          },
+          "heartbeat_s": {
+            "title": "Heartbeat S",
+            "type": "number"
+          },
+          "idle_timeout_s": {
+            "title": "Idle Timeout S",
+            "type": "number"
+          },
+          "max_updates_per_delta": {
+            "title": "Max Updates Per Delta",
+            "type": "integer"
+          },
+          "max_vessels_before_clustering": {
+            "title": "Max Vessels Before Clustering",
+            "type": "integer"
+          },
+          "min_update_interval_s": {
+            "title": "Min Update Interval S",
+            "type": "number"
+          }
+        },
+        "required": [
+          "min_update_interval_s",
+          "batch_interval_s",
+          "max_updates_per_delta",
+          "max_vessels_before_clustering",
+          "cluster_below_zoom",
+          "heartbeat_s",
+          "idle_timeout_s"
+        ],
+        "title": "Limits",
+        "type": "object"
+      },
+      "PingMsg": {
+        "properties": {
+          "ts": {
+            "title": "Ts",
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "ping",
+              "pong"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type",
+          "ts"
+        ],
+        "title": "PingMsg",
+        "type": "object"
+      },
+      "ServerMessage": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/HelloMsg"
+          },
+          {
+            "$ref": "#/components/schemas/SnapshotMsg"
+          },
+          {
+            "$ref": "#/components/schemas/DeltaMsg"
+          },
+          {
+            "$ref": "#/components/schemas/AnomalyCreatedMsg"
+          },
+          {
+            "$ref": "#/components/schemas/ZoneEventMsg"
+          },
+          {
+            "$ref": "#/components/schemas/IngestionStatusMsg"
+          },
+          {
+            "$ref": "#/components/schemas/PingMsg"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorMsg"
+          }
+        ]
+      },
+      "SimpleClientMsg": {
+        "properties": {
+          "type": {
+            "enum": [
+              "unsubscribe",
+              "resync",
+              "ping",
+              "pong"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "SimpleClientMsg",
+        "type": "object"
+      },
+      "SnapshotMsg": {
+        "properties": {
+          "clusters": {
+            "items": {
+              "$ref": "#/components/schemas/Cluster"
+            },
+            "title": "Clusters",
+            "type": "array"
+          },
+          "mode": {
+            "enum": [
+              "vessels",
+              "clusters"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "subscribe",
+              "resync",
+              "overflow"
+            ],
+            "title": "Reason",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "source": {
+            "default": "aisstream",
+            "enum": [
+              "aisstream",
+              "simulated"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "total": {
+            "description": "vessels matching the subscription",
+            "title": "Total",
+            "type": "integer"
+          },
+          "ts": {
+            "title": "Ts",
+            "type": "string"
+          },
+          "type": {
+            "const": "snapshot",
+            "default": "snapshot",
+            "title": "Type",
+            "type": "string"
+          },
+          "vessels": {
+            "items": {
+              "$ref": "#/components/schemas/VesselUpdate"
+            },
+            "title": "Vessels",
+            "type": "array"
+          }
+        },
+        "required": [
+          "seq",
+          "ts",
+          "reason",
+          "mode",
+          "vessels",
+          "clusters",
+          "total"
+        ],
+        "title": "SnapshotMsg",
+        "type": "object"
+      },
+      "SubscribeMsg": {
+        "properties": {
+          "bbox": {
+            "anyOf": [
+              {
+                "items": {
+                  "description": "[lat, lon]",
+                  "items": {
+                    "type": "number"
+                  },
+                  "maxItems": 2,
+                  "minItems": 2,
+                  "type": "array"
+                },
+                "maxItems": 2,
+                "minItems": 2,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "[[lat_sw, lon_sw], [lat_ne, lon_ne]]; lon_sw > lon_ne crosses the antimeridian",
+            "title": "Bbox"
+          },
+          "filters": {
+            "$ref": "#/components/schemas/Filters"
+          },
+          "type": {
+            "const": "subscribe",
+            "title": "Type",
+            "type": "string"
+          },
+          "zoom": {
+            "anyOf": [
+              {
+                "maximum": 22,
+                "minimum": 0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "map zoom; low zoom -> clusters",
+            "title": "Zoom"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "SubscribeMsg",
+        "type": "object"
+      },
+      "VesselUpdate": {
+        "properties": {
+          "cog": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cog"
+          },
+          "event_time": {
+            "title": "Event Time",
+            "type": "string"
+          },
+          "heading": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Heading"
+          },
+          "lat": {
+            "title": "Lat",
+            "type": "number"
+          },
+          "lon": {
+            "title": "Lon",
+            "type": "number"
+          },
+          "mmsi": {
+            "title": "Mmsi",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "nav_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nav Status"
+          },
+          "sog": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sog"
+          },
+          "suspect_jump": {
+            "title": "Suspect Jump",
+            "type": "boolean"
+          },
+          "vessel_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vessel Class"
+          }
+        },
+        "required": [
+          "mmsi",
+          "lat",
+          "lon",
+          "sog",
+          "cog",
+          "heading",
+          "nav_status",
+          "event_time",
+          "vessel_class",
+          "name",
+          "suspect_jump"
+        ],
+        "title": "VesselUpdate",
+        "type": "object"
+      },
+      "ZoneEventMsg": {
+        "properties": {
+          "event": {
+            "additionalProperties": true,
+            "title": "Event",
+            "type": "object"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "ts": {
+            "title": "Ts",
+            "type": "string"
+          },
+          "type": {
+            "const": "zone_event",
+            "default": "zone_event",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "ts",
+          "event"
+        ],
+        "title": "ZoneEventMsg",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "description": "Wire protocol for ``WS /ws/v1/stream`` (``aquatrace.stream.v1``).\n\nClient -> server: ``auth``, ``subscribe``, ``unsubscribe``, ``resync``, ``ping``, ``pong``.\nServer -> client: ``hello``, ``snapshot``, ``delta``, ``anomaly_created``, ``zone_event``,\n``ingestion_status``, ``ping``, ``pong``, ``error``.\n\nEvery state-carrying server message has ``seq`` (+1 per message, starting at 1 for the\nfirst snapshot). On a gap, or after reconnecting, send ``{\"type\": \"resync\"}``.",
+    "title": "AquaTrace stream protocol",
+    "version": "aquatrace.stream.v1"
+  },
+  "openapi": "3.1.0",
+  "paths": {}
+}

@@ -1,0 +1,57 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  --surface: #fcfcfb;
+  --text-1: #0b0b14;
+  --text-2: #4b4a5c;
+  --text-3: #8a89a0;
+  --grid: #ecebf3;
+}
+
+html, body, #root { height: 100%; }
+
+body {
+  @apply font-sans text-ink antialiased;
+  /* Aurora backdrop: the reference's soft lilac canvas, pushed toward a futuristic glow. */
+  background:
+    radial-gradient(1200px 600px at 8% -10%, rgba(140, 110, 255, 0.22), transparent 60%),
+    radial-gradient(900px 500px at 105% 5%, rgba(64, 196, 255, 0.18), transparent 60%),
+    radial-gradient(800px 600px at 50% 120%, rgba(255, 120, 200, 0.12), transparent 60%),
+    #eef0f8;
+  background-attachment: fixed;
+}
+
+@layer components {
+  .glass {
+    @apply rounded-4xl border border-white/70 bg-white/80 shadow-card backdrop-blur-xl;
+  }
+  .glass-strong { @apply rounded-4xl border border-white/80 bg-white/95 shadow-card backdrop-blur-xl; }
+  .pill { @apply inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-medium transition; }
+  .pill-active { @apply bg-ink text-white shadow-sm; }
+  .pill-idle { @apply text-ink-2 hover:bg-white/70 hover:text-ink; }
+  .chip { @apply inline-flex items-center gap-1 rounded-full border border-ink/10 bg-white px-3 py-1 text-xs font-medium text-ink-2; }
+  .chip-active { @apply border-ink bg-ink text-white; }
+  .icon-btn { @apply grid h-9 w-9 place-items-center rounded-full border border-ink/10 bg-white/80 text-ink-2 hover:text-ink; }
+  .card-title { @apply text-[17px] font-semibold tracking-tight text-ink; }
+  .card-sub { @apply text-[13px] text-ink-3; }
+  .label { @apply text-[11px] font-medium uppercase tracking-wider text-ink-3; }
+  .num { @apply font-semibold tabular-nums tracking-tight; }
+  .insight { @apply flex items-center gap-2 rounded-2xl border border-ink/5 bg-brand-50/60 px-3 py-2 text-[13px] text-ink-2; }
+  .link-btn { @apply inline-flex items-center gap-1 rounded-full border border-ink/10 bg-white px-3 py-1.5 text-[12px] font-medium text-brand-600 hover:border-brand-400; }
+  .btn-primary { @apply inline-flex items-center justify-center gap-2 rounded-full bg-ink px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50; }
+  .input { @apply w-full rounded-2xl border border-ink/10 bg-white/90 px-4 py-2.5 text-sm outline-none focus:border-brand-400 focus:ring-2 focus:ring-brand-200; }
+  .table-row { @apply border-b border-ink/5 hover:bg-brand-50/40; }
+}
+
+/* Scanline shimmer on live indicators */
+@keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 rgba(12,163,12,.45); } 100% { box-shadow: 0 0 0 10px rgba(12,163,12,0); } }
+.live-dot { @apply inline-block h-2 w-2 rounded-full bg-good; animation: pulse-ring 1.6s infinite; }
+
+.maplibregl-popup-content { border-radius: 16px !important; padding: 10px 12px !important; box-shadow: 0 8px 30px rgba(20,16,60,.18) !important; }
+
+/* Horizontal pill rails scroll without a visible scrollbar */
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
