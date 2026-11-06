@@ -195,20 +195,17 @@ class BatchWriter:
         metrics: IngestionMetrics,
         *,
         batch_size: int = 500,
-        flush_interval_s: float = 1.0,
         buffer_max: int = 50_000,
     ) -> None:
         self.dsn = dsn
         self.metrics = metrics
         self.batch_size = batch_size
-        self.flush_interval_s = flush_interval_s
         self.buffer_max = buffer_max
         self._positions: list[PositionFix] = []
         self._static: list[StaticReport] = []
         self._rejects: list[Reject] = []
         self._conn: AsyncConnection[Any] | None = None
         self._status_conn: AsyncConnection[Any] | None = None
-        self._has_data = asyncio.Event()
         self._space = asyncio.Event()
         self._space.set()
         self._static_cache: dict[tuple[int, str], tuple[Any, ...]] = {}
@@ -230,8 +227,6 @@ class BatchWriter:
         else:
             self._rejects.append(rec)
         self.metrics.writer_buffer = self._size()
-        if self._size() >= self.batch_size:
-            self._has_data.set()
 
     # -- connection -----------------------------------------------------------
     async def _connection(self) -> AsyncConnection[Any]:
@@ -381,16 +376,6 @@ class BatchWriter:
             if self._status_conn is not None:
                 await self._status_conn.close()
             self._status_conn = None
-
-    async def run(self, stop: asyncio.Event) -> None:
-        """Flush every ``batch_size`` records or ``flush_interval_s`` seconds until stopped."""
-        while not stop.is_set():
-            try:
-                await asyncio.wait_for(self._has_data.wait(), timeout=self.flush_interval_s)
-            except TimeoutError:
-                pass
-            self._has_data.clear()
-            await self.flush()
 
     async def close(self) -> None:
         self._closing = True

@@ -3,7 +3,7 @@
 Pure logic (time is passed in), so it is unit-tested without sockets.
 
 * Updates for the same vessel are coalesced; a vessel is sent at most once per
-  ``min_update_interval_s`` (default 2 s). Batches go out every ``batch_interval_s``.
+  ``min_update_interval_s`` (default 0.5 s). Batches go out every ``batch_interval_s``.
 * At most ``max_updates_per_delta`` vessels per delta; the rest stay pending
   (oldest-sent first next time), so payload size is bounded.
 * Zoomed out (``zoom < cluster_below_zoom``) or too many vessels -> cluster mode:
@@ -22,8 +22,8 @@ from services.realtime.protocol import Limits, SubscribeMsg
 
 @dataclass(frozen=True, slots=True)
 class StreamLimits:
-    min_update_interval_s: float = 2.0
-    batch_interval_s: float = 1.0
+    min_update_interval_s: float = 0.5
+    batch_interval_s: float = 0.1
     max_updates_per_delta: int = 1000
     max_vessels_before_clustering: int = 3000
     cluster_below_zoom: float = 7.0

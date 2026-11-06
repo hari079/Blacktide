@@ -285,6 +285,12 @@ export interface components {
             name: string | null;
             /** Nav Status */
             nav_status: number | null;
+            /**
+             * Received At
+             * @description arrival at AquaTrace; use it to measure latency
+             * @default null
+             */
+            received_at: string | null;
             /** Sog */
             sog: number | null;
             /** Suspect Jump */

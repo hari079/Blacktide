@@ -243,6 +243,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/fleet/windows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Rolling 5-minute fleet metrics per region (Spark Structured Streaming) */
+        get: operations["fleet_windows_api_v1_fleet_windows_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -269,6 +286,23 @@ export interface paths {
         };
         /** Live AIS ingestion health */
         get: operations["ingestion_health_api_v1_health_ingestion_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/health/latency": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Recent position latency, from the AISStream socket to the API event bus */
+        get: operations["position_latency_api_v1_health_latency_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1245,6 +1279,12 @@ export interface components {
             data: components["schemas"]["VoyageRow"][];
             meta: components["schemas"]["services__api__v1__common__Meta"];
         };
+        /** Envelope[list[WindowMetric]] */
+        Envelope_list_WindowMetric__: {
+            /** Data */
+            data: components["schemas"]["WindowMetric"][];
+            meta: components["schemas"]["services__api__v1__common__Meta"];
+        };
         /** Envelope[list[ZoneEvent]] */
         Envelope_list_ZoneEvent__: {
             /** Data */
@@ -1925,6 +1965,19 @@ export interface components {
             region: string | null;
             /** Suspect Jump */
             suspect_jump: boolean;
+        };
+        /** PositionLatency */
+        PositionLatency: {
+            /** Max Ms */
+            max_ms: number | null;
+            /** P50 Ms */
+            p50_ms: number | null;
+            /** P95 Ms */
+            p95_ms: number | null;
+            /** P99 Ms */
+            p99_ms: number | null;
+            /** Samples */
+            samples: number;
         };
         /** PositionRow */
         PositionRow: {
@@ -2620,6 +2673,27 @@ export interface components {
             /** Subject */
             subject: string;
         };
+        /** WindowMetric */
+        WindowMetric: {
+            /** Active Vessels */
+            active_vessels: number | null;
+            /** Mean Sog Knots */
+            mean_sog_knots: number | null;
+            /** Positions */
+            positions: number | null;
+            /** Region */
+            region: string;
+            /**
+             * Window End
+             * Format: date-time
+             */
+            window_end: string;
+            /**
+             * Window Start
+             * Format: date-time
+             */
+            window_start: string;
+        };
         /** Zone */
         Zone: {
             /** Alert Rules */
@@ -3191,6 +3265,40 @@ export interface operations {
             };
         };
     };
+    fleet_windows_api_v1_fleet_windows_get: {
+        parameters: {
+            query?: {
+                /** @description region id; omit for all regions */
+                region?: string | null;
+                /** @description how far back to read */
+                minutes?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_list_WindowMetric__"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     health_v1_api_v1_health_get: {
         parameters: {
             query?: never;
@@ -3229,6 +3337,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IngestionHealth"];
+                };
+            };
+        };
+    };
+    position_latency_api_v1_health_latency_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PositionLatency"];
                 };
             };
         };

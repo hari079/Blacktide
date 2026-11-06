@@ -99,6 +99,9 @@ class Validator:
         if vessel_class:
             self._class[mmsi] = vessel_class
 
+    def vessel_class(self, mmsi: int) -> str | None:
+        return self._class.get(mmsi)
+
     def _reject(self, reason: str, rec: PositionFix | StaticReport, detail: str | None = None,
                 raw: dict[str, Any] | None = None) -> Reject:
         self.metrics.on_reject(reason)

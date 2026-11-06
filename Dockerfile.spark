@@ -1,28 +1,32 @@
+# Spark Structured Streaming job (window metrics). Also runs the Spark tests in CI.
 FROM python:3.12-slim
 
-WORKDIR /opt/ship
 ENV JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64 \
     PYSPARK_PYTHON=python \
-    PYSPARK_DRIVER_PYTHON=python
+    PYSPARK_DRIVER_PYTHON=python \
+    PYTHONUNBUFFERED=1 \
+    HOME=/opt/ship \
+    PYTHONPATH=/opt/ship:/opt/ship/src
 
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends openjdk-21-jre-headless procps && \
-    rm -rf /var/lib/apt/lists/*
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openjdk-21-jre-headless procps \
+    && rm -rf /var/lib/apt/lists/*
 
-RUN pip install --no-cache-dir "pyspark==3.5.5" && \
-    pip install --no-cache-dir \
-        --index-url https://download.pytorch.org/whl/cpu \
-        --extra-index-url https://pypi.org/simple \
-        "torch>=2.6.0,<3"
+RUN pip install --no-cache-dir \
+    "pyspark==4.0.1" \
+    "confluent-kafka>=2.6,<3" \
+    "psycopg[binary]>=3.2,<4" \
+    "pydantic-settings>=2.5,<3"
 
-COPY pyproject.toml README.md ./
+WORKDIR /opt/ship
 COPY src ./src
-COPY services ./services
+COPY services/__init__.py ./services/__init__.py
+COPY services/stream_processor ./services/stream_processor
 
-RUN pip install --no-cache-dir --no-deps . && \
-    pip install --no-cache-dir \
-        "confluent-kafka>=2.6,<3" \
-        "psycopg[binary]>=3.2,<4" \
-        "pydantic>=2.9,<3" \
-        "pydantic-settings>=2.5,<3" \
-        "shapely>=2.0,<3"
+# Fetch the Kafka connector at build time so the container starts without network access.
+RUN python -c "from pyspark.sql import SparkSession; \
+SparkSession.builder.config('spark.jars.packages', 'org.apache.spark:spark-sql-kafka-0-10_2.13:4.0.1') \
+.config('spark.jars.ivy', '/opt/ship/.ivy2').getOrCreate().stop()"
+
+RUN useradd --uid 10001 spark && mkdir -p /opt/ship/checkpoints && chown -R spark:spark /opt/ship
+USER spark

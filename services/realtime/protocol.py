@@ -69,6 +69,7 @@ class VesselUpdate(BaseModel):
     heading: int | None
     nav_status: int | None
     event_time: str
+    received_at: str | None = Field(default=None, description="arrival at AquaTrace; use it to measure latency")
     vessel_class: str | None
     name: str | None
     suspect_jump: bool

@@ -1,30 +1,36 @@
 # AISStream subscription regions.
 # Boxes are [[lat_min, lon_min], [lat_max, lon_max]] (AISStream order: lat, lon).
-# Only regions with `enabled: true` are subscribed. `global` is additionally
-# guarded by INGEST_ALLOW_GLOBAL=true because of message volume (>1,000 msg/s).
+# Only regions with `enabled: true` are subscribed. A position takes the first region that contains
+# it, so keep smaller regions above the larger ones around them. `global` is additionally guarded by
+# INGEST_ALLOW_GLOBAL=true because of message volume (>1,000 msg/s).
 #
-# Coverage note (measured 2026-11-04): AISStream relies on volunteer terrestrial
-# receivers. NW Europe is dense (~4 msg/s for the Channel box); Singapore/Malacca
-# measured ~0.15 msg/s. Low counts in a region are upstream coverage, not a bug.
+# AISStream relies on volunteer terrestrial receivers, so a low count in a region usually means
+# little receiver coverage, not little traffic. Live rates per region: GET /api/v1/health/ingestion.
 
 regions:
-  - id: singapore_malacca
-    name: Singapore Strait and Strait of Malacca
-    enabled: true
-    boxes:
-      - [[-1.5, 95.0], [7.0, 105.0]]
-
-  - id: hormuz
-    name: Strait of Hormuz and Gulf of Oman
-    enabled: true
-    boxes:
-      - [[22.0, 54.0], [27.5, 60.5]]
-
   - id: english_channel
     name: English Channel and Dover Strait
     enabled: true
     boxes:
       - [[48.5, -6.0], [51.6, 2.6]]
+
+  - id: danish_straits
+    name: Danish Straits, Kattegat and Skagerrak (the models' training region)
+    enabled: true
+    boxes:
+      - [[53.5, 7.5], [59.0, 16.0]]
+
+  - id: north_sea
+    name: North Sea
+    enabled: true
+    boxes:
+      - [[51.6, -5.0], [62.0, 7.5]]
+
+  - id: baltic_sea
+    name: Baltic Sea
+    enabled: true
+    boxes:
+      - [[53.5, 16.0], [66.0, 31.0]]
 
   - id: suez_red_sea
     name: Suez Canal, Red Sea and Bab-el-Mandeb
@@ -32,11 +38,65 @@ regions:
     boxes:
       - [[12.0, 32.0], [31.5, 44.0]]
 
+  - id: mediterranean
+    name: Mediterranean Sea and Strait of Gibraltar
+    enabled: true
+    boxes:
+      - [[30.0, -10.0], [46.0, 36.5]]
+
+  - id: hormuz
+    name: Strait of Hormuz and Gulf of Oman
+    enabled: true
+    boxes:
+      - [[22.0, 54.0], [27.5, 60.5]]
+
   - id: india_west_coast
     name: Indian Ocean, west coast of India
     enabled: true
     boxes:
       - [[8.0, 66.0], [23.5, 77.5]]
+
+  - id: singapore_malacca
+    name: Singapore Strait and Strait of Malacca
+    enabled: true
+    boxes:
+      - [[-1.5, 95.0], [7.0, 105.0]]
+
+  - id: south_china_sea
+    name: South China Sea and Taiwan Strait
+    enabled: true
+    boxes:
+      - [[7.0, 105.0], [26.0, 125.0]]
+
+  - id: japan_korea
+    name: Japan and Korea
+    enabled: true
+    boxes:
+      - [[30.0, 125.0], [46.0, 146.0]]
+
+  - id: australia_east
+    name: Eastern Australia
+    enabled: true
+    boxes:
+      - [[-40.0, 148.0], [-20.0, 156.0]]
+
+  - id: us_east_coast
+    name: United States east coast
+    enabled: true
+    boxes:
+      - [[31.0, -82.0], [46.0, -60.0]]
+
+  - id: us_gulf
+    name: Gulf of Mexico
+    enabled: true
+    boxes:
+      - [[18.0, -98.0], [31.0, -80.0]]
+
+  - id: us_west_coast
+    name: United States west coast
+    enabled: true
+    boxes:
+      - [[30.0, -130.0], [50.0, -116.0]]
 
   - id: global
     name: Global (high volume)

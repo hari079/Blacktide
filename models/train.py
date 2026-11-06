@@ -1,6 +1,7 @@
 """Train, evaluate and (if they beat their baselines) promote all Phase 7 models.
 
     python -m models.train --train 2026-10-30 --calib 2026-10-31 --test 2026-11-01 [--live-lanes]
+    python -m models.train --train 2026-10-01:2026-10-21 --calib 2026-10-22:2026-10-24 --test 2026-10-25:2026-10-28 --only trajectory
 
 Every model gets a card (artifacts/models/<name>/<version>/card.md) with data, chronological
 split, test metrics, the baseline it was compared with, the promotion gate and limitations.
@@ -55,16 +56,27 @@ from models.similarity import build_index, calibrate_rarity, mean_knn_distance
 from models.synthetic import SCENARIOS, inject
 
 LIVE_MEDIAN_S = 200.0
-DSN_DEFAULT = "postgresql://ship:ship_dev_password@127.0.0.1:5433/ship"
+DSN_DEFAULT = "postgresql://ship@127.0.0.1:5433/ship"
 
 
 def log(msg: str) -> None:
     print(f"[{datetime.now(UTC):%H:%M:%S}] {msg}", flush=True)
 
 
-def day_range(day: str) -> tuple[datetime, datetime]:
-    d = datetime.fromisoformat(day).replace(tzinfo=UTC)
-    return d, d + timedelta(days=1)
+def days_of(spec: str) -> list[str]:
+    """``2026-10-01`` or an inclusive range ``2026-10-01:2026-10-14``."""
+    first, _, last = spec.partition(":")
+    start = datetime.fromisoformat(first).date()
+    end = datetime.fromisoformat(last or first).date()
+    if end < start:
+        raise ValueError(f"day range ends before it starts: {spec}")
+    return [(start + timedelta(days=i)).isoformat() for i in range((end - start).days + 1)]
+
+
+def day_range(spec: str) -> tuple[datetime, datetime]:
+    days = days_of(spec)
+    start = datetime.fromisoformat(days[0]).replace(tzinfo=UTC)
+    return start, datetime.fromisoformat(days[-1]).replace(tzinfo=UTC) + timedelta(days=1)
 
 
 # -- synthetic validation set ------------------------------------------------------------------
@@ -241,51 +253,14 @@ def _train_lane_family(a: argparse.Namespace, all_grids: dict[str, list[Grid]], 
             log(f"{name} {ver}: gate {'PASS' if passed else 'FAIL'}{', promoted' if passed and not a.no_promote else ''}")
 
 
-# -- main -------------------------------------------------------------------------------------
-def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--train", required=True)
-    ap.add_argument("--calib", required=True)
-    ap.add_argument("--test", required=True)
-    ap.add_argument("--dsn", default=DSN_DEFAULT)
-    ap.add_argument("--per-scenario", type=int, default=400)
-    ap.add_argument("--epochs", type=int, default=12)
-    ap.add_argument("--live-lanes", action="store_true")
-    ap.add_argument("--no-promote", action="store_true")
-    ap.add_argument("--only", choices=["lanes"], help="retrain a single model family")
-    a = ap.parse_args()
-
-    split = Split(day_range(a.train), day_range(a.calib), day_range(a.test))
-    data_info = {"source": "Danish Maritime Authority open AIS (aisdata.ais.dk), Class A",
-                 "days": {"train": a.train, "calib": a.calib, "test": a.test}, "split": split.as_dict(),
-                 "preprocessing": f"30 s DMA thinning, then live-rate thinning (log-normal intervals, median "
-                                  f"{LIVE_MEDIAN_S:.0f} s) to match AISStream; 1-min grid; no interpolation "
-                                  f"across > 10 min gaps"}
-    t0 = time.time()
-    coast_ = coast()
-    ports = Ports.from_db(a.dsn)
-    log("loading DMA days")
-    df = load_dma([a.train, a.calib, a.test])
-    df["vessel_class"] = df["vessel_class"].replace({"sar": "other", "military": "other"})
-    log(f"{len(df):,} fixes, {df['mmsi'].nunique():,} vessels")
-    all_grids: dict[str, list[Grid]] = {"train": [], "calib": [], "test": []}
-    for day, name in ((a.train, "train"), (a.calib, "calib"), (a.test, "test")):
-        part = df[df["source"] == f"dma:{day}"]
-        all_grids[name] = list(grids(part, thin_median_s=LIVE_MEDIAN_S, seed=int(day.replace('-', '')) % 100_000))
-        log(f"{name}: {len(all_grids[name])} vessel grids")
-    del df
-
-    if a.only == "lanes":
-        lane_results: dict[str, Any] = {}
-        _train_lane_family(a, all_grids, data_info, lane_results)
-        return
-
+def _train_behaviour(a: argparse.Namespace, all_grids: dict[str, list[Grid]], split: Split, data_info: dict[str, Any],
+                     results: dict[str, Any], coast_: Any, ports: Any) -> None:
+    """Anomaly, lanes, similarity and risk models."""
     ws = {k: build_windows(v, split, coast_, ports) for k, v in all_grids.items()}
     for k, w in ws.items():
         log(f"{k}: {len(w.X):,} windows")
     data_info["windows"] = {k: int(len(w.X)) for k, w in ws.items()}
     data_info["vessels"] = {k: int(w.meta["mmsi"].nunique()) for k, w in ws.items()}
-    results: dict[str, Any] = {}
 
     # ---------------- anomaly (Isolation Forest) -------------------------------------------
     log("training Isolation Forest")
@@ -415,9 +390,13 @@ def main() -> None:
                      "reflect model signals only.", "Weights are expert-set, not learned."]))
     results["risk_fusion"] = (v, True, thresholds, None)
 
+
+def _train_trajectory(a: argparse.Namespace, all_grids: dict[str, list[Grid]], split: Split, data_info: dict[str, Any],
+                      results: dict[str, Any]) -> None:
+    """Kalman, LSTM and Transformer predictors."""
     # ---------------- trajectory prediction -----------------------------------------------------
     log("building prediction samples")
-    pred = build_pred(all_grids["train"] + all_grids["calib"] + all_grids["test"], split)
+    pred = build_pred(all_grids["train"] + all_grids["calib"] + all_grids["test"], split, stride=a.stride)
     sel = {k: pred.split == k for k in ("train", "calib", "test")}
     log(f"prediction samples: { {k: int(v.sum()) for k, v in sel.items()} }")
     Xte, Lte, Yte = pred.X[sel["test"]], pred.last[sel["test"]], pred.Y[sel["test"]]
@@ -428,7 +407,7 @@ def main() -> None:
     kal = metrics(errors_nm(kalman_cv(Xte, q, r), Yte))
     best_name, best = min((("dead_reckoning", dr), ("kalman", kal)), key=lambda t: t[1]["fde_30min_nm"])
     pred_info = {**data_info, "samples": {k: int(v.sum()) for k, v in sel.items()},
-                 "horizons_min": list(HORIZONS_MIN), "min_sog_knots": 2.0}
+                 "horizons_min": list(HORIZONS_MIN), "min_sog_knots": 2.0, "stride_min": a.stride}
 
     def gate_vs(model_m: dict[str, float], base_m: dict[str, float], base_name: str) -> registry.Gate:
         ok = all(model_m[f"fde_{h}min_nm"] <= 0.95 * base_m[f"fde_{h}min_nm"] for h in (30, 60))
@@ -475,18 +454,66 @@ def main() -> None:
         registry.save_card(registry.ModelCard(
             name=f"trajectory_{kind}", version=v, task="trajectory prediction 5-60 min",
             algorithm=("2-layer LSTM (64)" if kind == "lstm" else "2-layer Transformer encoder (d=64, 4 heads)")
-            + " predicting a residual on dead reckoning; smooth-L1 loss; early stopping on calibration ADE",
+            + " predicting a residual on dead reckoning; smooth-L1 loss, AdamW with cosine decay; "
+            "early stopping on calibration ADE",
             created_at=datetime.now(UTC).isoformat(),
             features=["x_km", "y_km", "sog/20", "sin_cog", "cos_cog", "observed"], data=pred_info,
             metrics={"model": mm, "per_class": per_class, "training": info},
             baseline={"name": best_name, "metrics": best, "dead_reckoning": dr, "kalman": kal}, gate=g,
             thresholds={"calib_err_quantiles_nm": model.calib_err_quantiles},
             intended_use="Short-horizon track prediction with calibrated uncertainty radii.",
-            limitations=["Trained on Danish waters (1 day); live-rate thinning simulated.",
+            limitations=[f"Trained on Danish waters ({len(days_of(a.train))} day(s)); live-rate thinning simulated.",
                          "Inputs need >= 90% observed minutes in the last 30 min; otherwise the API falls "
                          "back to dead reckoning."]))
         results[f"trajectory_{kind}"] = (v, g.passed, mm, best)
         log(f"{kind}: FDE@30 {mm['fde_30min_nm']} vs {best_name} {best['fde_30min_nm']} -> {'PASS' if g.passed else 'FAIL'}")
+
+
+# -- main -------------------------------------------------------------------------------------
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--train", required=True, help="day, or inclusive range first:last")
+    ap.add_argument("--calib", required=True, help="day, or inclusive range first:last")
+    ap.add_argument("--test", required=True, help="day, or inclusive range first:last")
+    ap.add_argument("--dsn", default=DSN_DEFAULT)
+    ap.add_argument("--per-scenario", type=int, default=400)
+    ap.add_argument("--epochs", type=int, default=30)
+    ap.add_argument("--stride", type=int, default=5, help="minutes between trajectory samples")
+    ap.add_argument("--live-lanes", action="store_true")
+    ap.add_argument("--no-promote", action="store_true")
+    ap.add_argument("--only", choices=["lanes", "trajectory"], help="retrain a single model family")
+    a = ap.parse_args()
+
+    split = Split(day_range(a.train), day_range(a.calib), day_range(a.test))
+    data_info = {"source": "Danish Maritime Authority open AIS (aisdata.ais.dk), Class A",
+                 "days": {"train": a.train, "calib": a.calib, "test": a.test}, "split": split.as_dict(),
+                 "preprocessing": f"30 s DMA thinning, then live-rate thinning (log-normal intervals, median "
+                                  f"{LIVE_MEDIAN_S:.0f} s) to match AISStream; 1-min grid; no interpolation "
+                                  f"across > 10 min gaps"}
+    t0 = time.time()
+    coast_ = coast()
+    ports = Ports.from_db(a.dsn)
+    log("loading DMA days")
+    df = load_dma(days_of(a.train) + days_of(a.calib) + days_of(a.test))
+    df["vessel_class"] = df["vessel_class"].replace({"sar": "other", "military": "other"})
+    log(f"{len(df):,} fixes, {df['mmsi'].nunique():,} vessels")
+    all_grids: dict[str, list[Grid]] = {"train": [], "calib": [], "test": []}
+    for spec, name in ((a.train, "train"), (a.calib, "calib"), (a.test, "test")):
+        for day in days_of(spec):
+            part = df[df["source"] == f"dma:{day}"]
+            all_grids[name] += list(grids(part, thin_median_s=LIVE_MEDIAN_S, seed=int(day.replace('-', '')) % 100_000))
+        log(f"{name}: {len(all_grids[name])} vessel grids")
+    del df
+
+    if a.only == "lanes":
+        lane_results: dict[str, Any] = {}
+        _train_lane_family(a, all_grids, data_info, lane_results)
+        return
+
+    results: dict[str, Any] = {}
+    if a.only != "trajectory":
+        _train_behaviour(a, all_grids, split, data_info, results, coast_, ports)
+    _train_trajectory(a, all_grids, split, data_info, results)
 
     # ---------------- promotion -------------------------------------------------------------------
     summary = {}

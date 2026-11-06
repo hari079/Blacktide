@@ -26,7 +26,7 @@ class IngestSettings(BaseSettings):
         default="wss://stream.aisstream.io/v0/stream", validation_alias=_env("AISSTREAM_URL")
     )
     database_url: str = Field(
-        default="postgresql://ship:ship_dev_password@127.0.0.1:5433/ship",
+        default="postgresql://ship@127.0.0.1:5433/ship",
         validation_alias=_env("DATABASE_URL"),
     )
     data_mode: Literal["live", "simulated"] = Field(default="live", validation_alias=_env("DATA_MODE"))
@@ -42,8 +42,6 @@ class IngestSettings(BaseSettings):
     backoff_max_s: float = Field(default=60.0, validation_alias=_env("INGEST_BACKOFF_MAX_S"))
 
     # Writer
-    batch_size: int = Field(default=500, validation_alias=_env("INGEST_BATCH_SIZE"))
-    flush_interval_s: float = Field(default=1.0, validation_alias=_env("INGEST_FLUSH_INTERVAL_S"))
     writer_buffer_max: int = Field(default=50_000, validation_alias=_env("INGEST_WRITER_BUFFER_MAX"))
     status_interval_s: float = Field(default=5.0, validation_alias=_env("INGEST_STATUS_INTERVAL_S"))
 

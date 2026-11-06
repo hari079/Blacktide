@@ -17,7 +17,7 @@ class ApiSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
 
     database_url: str = Field(
-        default="postgresql://ship:ship_dev_password@127.0.0.1:5433/ship",
+        default="postgresql://ship@127.0.0.1:5433/ship",
         validation_alias=_env("DATABASE_URL"),
     )
     environment: str = Field(default="local", validation_alias=_env("ENVIRONMENT"))
@@ -40,6 +40,8 @@ class ApiSettings(BaseSettings):
     photo_cache_dir: str = Field(default="data/photo_cache", validation_alias=_env("PHOTO_CACHE_DIR"))
 
     realtime_feed: bool = Field(default=True, validation_alias=_env("REALTIME_FEED"))
+    # "kafka" streams positions from ais.clean; "db" polls vessel_latest (no broker needed).
+    realtime_source: Literal["kafka", "db"] = Field(default="kafka", validation_alias=_env("REALTIME_SOURCE"))
     ws_max_connections: int = Field(default=1000, validation_alias=_env("WS_MAX_CONNECTIONS"))
 
     db_pool_min: int = 1

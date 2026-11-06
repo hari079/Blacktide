@@ -1,7 +1,7 @@
 """Integration tests against a real PostgreSQL/TimescaleDB.
 
 Set ``INGEST_TEST_DATABASE_URL`` (a throwaway database; it is migrated down and
-up) to run, e.g. ``postgresql://ship:ship_dev_password@127.0.0.1:5433/ship_test``.
+up) to run, e.g. ``postgresql://ship:<password>@127.0.0.1:5433/ship_test``.
 """
 
 from __future__ import annotations

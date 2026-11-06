@@ -1,10 +1,10 @@
 """Bridge from the database to the EventBus.
 
-Ingestion runs in its own process, so the API learns about new data by polling
-``vessel_latest.updated_at`` (indexed) once per second. The writer stamps
-``updated_at`` with its transaction start time, so a transaction can commit
-*after* rows with later stamps are visible; the feed therefore re-reads a short
-overlap window and de-duplicates per vessel on ``event_time``.
+Live positions normally arrive from Kafka (``services.realtime.kafka_feed``). This feed always
+provides anomalies and ingestion status, and it polls positions only when Kafka streaming is off
+(``positions=True``). When polling, the writer stamps ``updated_at`` with its transaction start time,
+so a transaction can commit *after* rows with later stamps are visible; the feed therefore re-reads a
+short overlap window and de-duplicates per vessel on ``event_time``.
 
 Zone entry/exit events are derived here from consecutive updates of the same
 vessel, so every API process sees the same transitions.
@@ -119,8 +119,9 @@ class ZoneTracker:
 
 class DbChangeFeed:
     def __init__(self, dsn: str, bus: EventBus, *, interval_s: float = 1.0, overlap_s: float = 10.0,
-                 status_every_s: float = 5.0, zones_every_s: float = 30.0) -> None:
+                 status_every_s: float = 5.0, zones_every_s: float = 30.0, positions: bool = True) -> None:
         self.dsn = dsn
+        self.positions = positions
         self.bus = bus
         self.interval_s = interval_s
         self.overlap = timedelta(seconds=overlap_s)
@@ -152,7 +153,9 @@ class DbChangeFeed:
             self.zones.load(rows)
             self._next_zones = now_mono + self.zones_every_s
 
-        rows = await (await conn.execute(POSITIONS_SQL, (self._pos_mark - self.overlap,))).fetchall()
+        rows = []
+        if self.positions:
+            rows = await (await conn.execute(POSITIONS_SQL, (self._pos_mark - self.overlap,))).fetchall()
         updates = []
         newest = self._pos_mark
         for r in rows:

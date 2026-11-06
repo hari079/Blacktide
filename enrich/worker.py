@@ -62,7 +62,7 @@ RETURNING id
 class EnrichSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
 
-    database_url: str = Field(default="postgresql://ship:ship_dev_password@127.0.0.1:5433/ship",
+    database_url: str = Field(default="postgresql://ship@127.0.0.1:5433/ship",
                               validation_alias=AliasChoices("DATABASE_URL", "SHIP_DATABASE_URL"))
     photo_cache_dir: str = Field(default="data/photo_cache",
                                  validation_alias=AliasChoices("PHOTO_CACHE_DIR", "SHIP_PHOTO_CACHE_DIR"))

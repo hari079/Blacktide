@@ -14,11 +14,13 @@ ROOT = Path(__file__).resolve().parents[2]
 def test_default_regions_file() -> None:
     regions = load_regions(ROOT / "config" / "regions.yaml")
     ids = [r.id for r in regions]
-    assert ids == ["singapore_malacca", "hormuz", "english_channel", "suez_red_sea", "india_west_coast"]
+    assert "global" not in ids
+    assert {"english_channel", "danish_straits", "north_sea", "us_east_coast", "singapore_malacca"} <= set(ids)
     boxes = subscription_boxes(regions)
     assert all(len(b) == 2 and len(b[0]) == 2 for b in boxes)
     assert region_of(regions, 1.25, 103.8) == "singapore_malacca"
     assert region_of(regions, 50.9, -1.3) == "english_channel"
+    assert region_of(regions, 55.7, 12.6) == "danish_straits"
     assert region_of(regions, -40, 0) == "outside"
 
 

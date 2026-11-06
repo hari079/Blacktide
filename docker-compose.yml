@@ -1,11 +1,38 @@
+# AquaTrace live stack. Secrets come from .env (see .env.example); there are no defaults for them.
+#
+#   AISStream -> producer -> Kafka ais.raw -> writer -> TimescaleDB
+#                                               `-> Kafka ais.clean -> api (WebSocket), spark
+name: aquatrace
+
+x-app: &app
+  image: aquatrace:latest
+  build:
+    context: .
+    dockerfile: Dockerfile
+  restart: unless-stopped
+  init: true
+  logging: &logging
+    driver: json-file
+    options:
+      max-size: "20m"
+      max-file: "5"
+
+x-env: &env
+  SHIP_ENVIRONMENT: ${SHIP_ENVIRONMENT:-production}
+  SHIP_DATABASE_URL: postgresql://ship:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/ship
+  SHIP_KAFKA_BROKERS: kafka:9092
+  SHIP_LOG_LEVEL: ${SHIP_LOG_LEVEL:-INFO}
+
 services:
   postgres:
-    # PostgreSQL 16 + TimescaleDB + PostGIS. Schema is managed by Alembic (`migrate` service).
+    # PostgreSQL 16 + TimescaleDB + PostGIS. Alembic owns the schema (`migrate` service).
     image: timescale/timescaledb-ha:pg16
+    restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_DB: ship
       POSTGRES_USER: ship
-      POSTGRES_PASSWORD: ship_dev_password
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     ports:
       - "127.0.0.1:5433:5432"
     volumes:
@@ -17,7 +44,10 @@ services:
       retries: 20
 
   kafka:
+    # Single-node KRaft broker. For a cluster, add brokers and set SHIP_KAFKA_REPLICATION_FACTOR=3.
     image: apache/kafka:4.2.0
+    restart: unless-stopped
+    logging: *logging
     ports:
       - "127.0.0.1:29092:29092"
     environment:
@@ -33,6 +63,7 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
       KAFKA_LOG_DIRS: /var/lib/kafka/data
     volumes:
       - kafka-data:/var/lib/kafka/data
@@ -43,93 +74,81 @@ services:
       retries: 20
 
   migrate:
-    image: ship-analytics:production
-    build:
-      context: .
-      dockerfile: Dockerfile
+    <<: *app
     command: alembic upgrade head
+    restart: "no"
     environment:
-      DATABASE_URL: postgresql://ship:ship_dev_password@postgres:5432/ship
+      <<: *env
+      DATABASE_URL: postgresql://ship:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/ship
     depends_on:
       postgres:
         condition: service_healthy
-    restart: "no"
 
-  ingest:
-    # Live AISStream -> validation -> TimescaleDB. Regions: config/regions.yaml.
-    image: ship-analytics:production
-    build:
-      context: .
-      dockerfile: Dockerfile
-    command: python -m ingest
+  producer:
+    # AISStream -> Kafka ais.raw. Regions: config/regions.yaml.
+    <<: *app
+    command: python -m ingest producer
     environment:
-      DATABASE_URL: postgresql://ship:ship_dev_password@postgres:5432/ship
-      AISSTREAM_API_KEY: ${AISSTREAM_API_KEY:-${SHIP_AISSTREAM_API_KEY:?Set AISSTREAM_API_KEY in .env}}
-      DATA_MODE: live
-      REGIONS_FILE: config/regions.yaml
-      INGEST_ALLOW_GLOBAL: ${INGEST_ALLOW_GLOBAL:-false}
-      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      <<: *env
+      SHIP_AISSTREAM_API_KEY: ${SHIP_AISSTREAM_API_KEY:?Set SHIP_AISSTREAM_API_KEY in .env}
     depends_on:
+      kafka:
+        condition: service_healthy
       migrate:
         condition: service_completed_successfully
-    restart: unless-stopped
+
+  writer:
+    # Kafka ais.raw -> validation -> TimescaleDB -> Kafka ais.clean.
+    <<: *app
+    command: python -m ingest writer
+    environment:
+      <<: *env
+    depends_on:
+      kafka:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
 
   enrich:
-    # Photo + public-source enrichment (Wikidata/Commons), outside the API request path.
-    image: ship-analytics:production
-    build:
-      context: .
-      dockerfile: Dockerfile
+    # Vessel photo and port enrichment.
+    <<: *app
     command: python -m enrich
     environment:
-      DATABASE_URL: postgresql://ship:ship_dev_password@postgres:5432/ship
+      <<: *env
       PHOTO_CACHE_DIR: /app/data/photo_cache
-      PHOTO_USER_AGENT: ${PHOTO_USER_AGENT:-AquaTrace/0.1 (https://github.com/hari079/AquaTrace; vessel photo enrichment)}
+      PHOTO_USER_AGENT: ${PHOTO_USER_AGENT:-AquaTrace/1.0 (https://github.com/hari079/Blacktide; vessel photo enrichment)}
     volumes:
       - photo-cache:/app/data/photo_cache
     depends_on:
       migrate:
         condition: service_completed_successfully
-    restart: unless-stopped
 
   analytics-worker:
-    # Phase 6: baselines, detectors, voyages/port calls. Never runs in the API request path.
-    image: ship-analytics:production
-    build:
-      context: .
-      dockerfile: Dockerfile
+    # Trajectory analytics, anomaly detectors and ML risk scoring.
+    <<: *app
     command: python -m analytics.worker
     environment:
-      DATABASE_URL: postgresql://ship:ship_dev_password@postgres:5432/ship
-      REGIONS_FILE: config/regions.yaml
-      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      <<: *env
     volumes:
-      # Phase 7: trained models (python -m models.train) and the coastline reference.
       - ./artifacts:/app/artifacts:ro
       - ./data/reference:/app/data/reference:ro
     depends_on:
       migrate:
         condition: service_completed_successfully
-    restart: unless-stopped
 
   api:
-    image: ship-analytics:production
-    build:
-      context: .
-      dockerfile: Dockerfile
+    <<: *app
     command: uvicorn services.api.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=*
     environment:
-      SHIP_DATABASE_URL: postgresql://ship:ship_dev_password@postgres:5432/ship
-      SHIP_KAFKA_BROKERS: kafka:9092
-      SHIP_API_TOKEN: dev-api-token-change-me
+      <<: *env
       SHIP_JWT_SECRET: ${SHIP_JWT_SECRET:?Set SHIP_JWT_SECRET in .env}
-      SHIP_ENVIRONMENT: local
+      SHIP_API_TOKEN: ${SHIP_API_TOKEN:-}
       SHIP_LLM_PROVIDER: ${SHIP_LLM_PROVIDER:-ollama}
       SHIP_LLM_MODEL: ${SHIP_LLM_MODEL:-qwen2.5:3b}
       SHIP_LLM_BASE_URL: ${SHIP_LLM_BASE_URL:-http://host.docker.internal:11434}
       SHIP_LLM_API_KEY: ${SHIP_LLM_API_KEY:-}
-      AUTH_MODE: ${AUTH_MODE:-enabled}
-      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      AUTH_MODE: enabled
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
       AGENT_SIGNING_SECRET: ${AGENT_SIGNING_SECRET:-}
       INVESTIGATION_LLM: ${INVESTIGATION_LLM:-off}
       PHOTOS_DIR: /app/data/photos
@@ -141,89 +160,47 @@ services:
       - ./data/reference:/app/data/reference:ro
     ports:
       - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 90s
+      retries: 5
     depends_on:
+      kafka:
+        condition: service_healthy
       migrate:
         condition: service_completed_successfully
 
-  dashboard:
-    image: ship-analytics:production
-    build:
-      context: .
-      dockerfile: Dockerfile
-    command: streamlit run services/dashboard/app.py --server.address 0.0.0.0 --server.port 8501
-    environment:
-      API_BASE_URL: http://api:8000
-      API_AUTH_TOKEN: dev-api-token-change-me
-      API_DISPLAY_URL: http://localhost:8000
-      FORCE_GRAPH_URL: http://localhost:8000/force-graph/
-    ports:
-      - "8501:8501"
-    depends_on:
-      - api
-
-  # Legacy Kafka -> Spark path. Superseded by `ingest`; start with `--profile legacy-stream`.
   spark:
-    profiles: ["legacy-stream"]
+    # Kafka ais.clean -> 5-minute sliding window metrics -> window_metric and ais.metrics.
+    image: aquatrace-spark:latest
     build:
       context: .
       dockerfile: Dockerfile.spark
+    restart: unless-stopped
+    init: true
+    logging: *logging
     command:
       - spark-submit
+      - --conf
+      - spark.jars.ivy=/opt/ship/.ivy2
       - --packages
-      - org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.5
+      - org.apache.spark:spark-sql-kafka-0-10_2.13:4.0.1
       - /opt/ship/services/stream_processor/job.py
     environment:
-      SHIP_DATABASE_URL: postgresql://ship:ship_dev_password@postgres:5432/ship
-      SHIP_KAFKA_BROKERS: kafka:9092
-      SHIP_JWT_SECRET: ${SHIP_JWT_SECRET:?Set SHIP_JWT_SECRET in .env}
-      SHIP_ENVIRONMENT: local
+      <<: *env
       SHIP_CHECKPOINT_DIR: /opt/ship/checkpoints
-      SHIP_KAFKA_STARTING_OFFSET: earliest
-    depends_on:
-      postgres:
-        condition: service_healthy
-      kafka:
-        condition: service_healthy
     volumes:
-      - spark-checkpoints-v2:/opt/ship/checkpoints
-
-  producer:
-    profiles: ["legacy-stream"]
-    image: ship-analytics:production
-    build:
-      context: .
-      dockerfile: Dockerfile
-    command:
-      - /bin/sh
-      - -ec
-      - |
-        case "$$SHIP_EVENT_SOURCE" in
-          aisstream) exec python -m services.producer.aisstream ;;
-          static) exec python -m services.producer.csv_replay --file data/aisdk-2026-11-01/aisdk-2026-11-01.csv --vessels "$$SHIP_STATIC_VESSELS" --rate "$$SHIP_STATIC_RATE" ;;
-          replay) exec python -m services.producer.replay --file data/sample/ais_events.jsonl --rate 2 --loop ;;
-          *) echo "SHIP_EVENT_SOURCE must be aisstream, static, or replay" >&2; exit 64 ;;
-        esac
-    environment:
-      SHIP_KAFKA_BROKERS: kafka:9092
-      SHIP_JWT_SECRET: ${SHIP_JWT_SECRET:?Set SHIP_JWT_SECRET in .env}
-      SHIP_ENVIRONMENT: local
-      SHIP_EVENT_SOURCE: ${SHIP_EVENT_SOURCE:-aisstream}
-      SHIP_AISSTREAM_API_KEY: ${SHIP_AISSTREAM_API_KEY:-}
-      SHIP_AISSTREAM_BBOX: ${SHIP_AISSTREAM_BBOX:-25.603,-80.208,25.835,-79.879}
-      SHIP_STATIC_VESSELS: ${SHIP_STATIC_VESSELS:-1000}
-      SHIP_STATIC_RATE: ${SHIP_STATIC_RATE:-200}
+      - spark-checkpoints-v3:/opt/ship/checkpoints
     depends_on:
       kafka:
         condition: service_healthy
-    volumes:
-      - ./data/aisdk-2026-11-01:/app/data/aisdk-2026-11-01:ro
-    restart: unless-stopped
+      migrate:
+        condition: service_completed_successfully
 
 volumes:
   timescale-data:
-  photo-cache:
-  # Old PostGIS-only volume (held the 6-row replay sample). Kept so nothing is lost; unused.
-  postgres-data:
-  spark-checkpoints:
-  spark-checkpoints-v2:
   kafka-data:
+  photo-cache:
+  spark-checkpoints-v3:

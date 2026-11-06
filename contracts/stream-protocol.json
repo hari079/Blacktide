@@ -651,6 +651,19 @@
             ],
             "title": "Nav Status"
           },
+          "received_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "arrival at AquaTrace; use it to measure latency",
+            "title": "Received At"
+          },
           "sog": {
             "anyOf": [
               {

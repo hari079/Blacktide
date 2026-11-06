@@ -114,6 +114,22 @@ def _instance_status(snap: dict[str, Any], age_s: float) -> tuple[Status, str | 
     return "ok", None
 
 
+class PositionLatency(BaseModel):
+    samples: int
+    p50_ms: float | None
+    p95_ms: float | None
+    p99_ms: float | None
+    max_ms: float | None
+
+
+@router.get("/latency", response_model=PositionLatency,
+            summary="Recent position latency, from the AISStream socket to the API event bus")
+async def position_latency() -> PositionLatency:
+    from services.realtime.kafka_feed import latency
+
+    return PositionLatency(**latency.summary())
+
+
 @router.get("", summary="API and database liveness")
 async def health_v1(conn: Annotated[DBConn, Depends(get_conn)]) -> dict[str, str]:
     try:

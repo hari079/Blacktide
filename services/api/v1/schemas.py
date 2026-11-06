@@ -526,6 +526,15 @@ class RegionCoverage(BaseModel):
     vessels: int
 
 
+class WindowMetric(BaseModel):
+    window_start: datetime
+    window_end: datetime
+    region: str
+    active_vessels: int | None
+    positions: int | None
+    mean_sog_knots: float | None
+
+
 class FleetSummary(BaseModel):
     window: str
     bbox: list[float] | None

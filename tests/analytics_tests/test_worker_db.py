@@ -162,6 +162,7 @@ async def test_worker_end_to_end(worker: tuple[AnalyticsWorker, Any], scenario: 
     assert len(snap["port_calls"]) == 2 and snap["cleaning"]["input"] >= 141
 
     await w.job_pairs(conn)
+    await w.job_rendezvous(conn)
     assert sorted(r[0] for r in anomalies("rendezvous")) == [T1, T2]
     col = anomalies("collision_risk")
     assert sorted(r[0] for r in col) == [K1, K2] and col[0][1] == "high"
@@ -190,7 +191,7 @@ async def test_worker_end_to_end(worker: tuple[AnalyticsWorker, Any], scenario: 
     before = sql("SELECT count(*) FROM anomalies")[0][0]
     w.vessel_mark = None
     w.zone_mark = None
-    for job in (w.job_vessels, w.job_pairs, w.job_dark, w.job_zones):
+    for job in (w.job_vessels, w.job_pairs, w.job_rendezvous, w.job_dark, w.job_zones):
         log = await job(conn)
         assert not {k: v for k, v in log.created.items() if k not in ("port_calls", "voyages")}, (job, log.created)
     assert sql("SELECT count(*) FROM anomalies")[0][0] == before

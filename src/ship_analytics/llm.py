@@ -2,7 +2,6 @@
 
 Supports:
     * ollama            - local Ollama server (default; recommended free option)
-    * transformers      - local Hugging Face model
     * openai-compatible - any OpenAI-compatible HTTP endpoint
 """
 
@@ -30,8 +29,6 @@ class LLMProvider:
     def chat(self, system: str, user: str, temperature: float = 0.2) -> str:
         if self.provider == "ollama":
             return self._ollama(system, user, temperature)
-        if self.provider == "transformers":
-            return self._transformers(system, user, temperature)
         if self.provider == "openai-compatible":
             return self._openai(system, user, temperature)
         raise ValueError(f"unknown llm provider {self.provider}")
@@ -69,22 +66,6 @@ class LLMProvider:
             resp.raise_for_status()
             data = resp.json()
         return data["choices"][0]["message"]["content"]
-
-    def _transformers(self, system: str, user: str, temperature: float) -> str:
-        try:
-            import torch
-            from transformers import AutoModelForCausalLM, AutoTokenizer
-        except Exception as exc:
-            raise RuntimeError(f"transformers not available: {exc}") from exc
-        tokenizer = AutoTokenizer.from_pretrained(self.model)
-        model = AutoModelForCausalLM.from_pretrained(self.model)
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-        model = model.to(device)
-        prompt = f"<|system|>\n{system}\n<|user|>\n{user}\n<|assistant|>\n"
-        inputs = tokenizer(prompt, return_tensors="pt").to(device)
-        out = model.generate(**inputs, max_new_tokens=512, temperature=max(temperature, 1e-4), do_sample=True)
-        text = tokenizer.decode(out[0], skip_special_tokens=True)
-        return text[len(prompt):].strip()
 
     def is_available(self) -> bool:
         if self.provider == "ollama":

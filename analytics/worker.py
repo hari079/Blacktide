@@ -8,7 +8,8 @@ Jobs (interval):
   vessels      1 min   vessels with new positions: 24 h analytics snapshot, port calls, voyages,
                        per-vessel detectors (gaps, jumps, speed, course, loitering, identity, destination)
   dark         5 min   ongoing silences (vessel stopped reporting while others nearby still report)
-  pairs        1 min   collision risk (CPA/TCPA) and ship-to-ship rendezvous
+  pairs        1 min   collision risk (CPA/TCPA)
+  rendezvous  10 min   ship-to-ship rendezvous
   fleet        5 min   IMO conflicts across MMSIs
   zones        1 min   geofence alert rules (entry/exit/dwell)
   ml           5 min   Phase 7: fused risk score per active vessel, model anomalies (promoted models only)
@@ -67,7 +68,7 @@ RETURNING (xmax = 0) AS inserted
 class WorkerSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
 
-    database_url: str = Field(default="postgresql://ship:ship_dev_password@127.0.0.1:5433/ship",
+    database_url: str = Field(default="postgresql://ship@127.0.0.1:5433/ship",
                               validation_alias=AliasChoices("DATABASE_URL", "SHIP_DATABASE_URL"))
     regions_file: str = Field(default="config/regions.yaml",
                               validation_alias=AliasChoices("REGIONS_FILE", "SHIP_REGIONS_FILE"))
@@ -306,12 +307,19 @@ class AnalyticsWorker:
                                              a_len=r["alen"], b_len=r["blen"])
             log.suppress(s)
             await self.save(conn, f, log)
-        # Rendezvous candidates: slow vessels within 0.5 nm in the same 10-minute bucket, last 3 h.
+        return log
+
+    async def job_rendezvous(self, conn: Conn) -> RunLog:
+        log = RunLog("rendezvous")
+        # Candidates: slow vessels within 0.5 nm in the same 10-minute bucket, last 3 h. One point per
+        # vessel per bucket keeps the self-join small in busy anchorages.
         cur = await conn.execute("""
             WITH slow AS (
-                SELECT mmsi, time_bucket('10 minutes', event_time) AS b, geom
-                FROM vessel_positions
-                WHERE event_time > now() - interval '3 hours' AND sog_knots < 3 AND NOT suspect_jump)
+                SELECT DISTINCT ON (mmsi, b) mmsi, b, geom
+                FROM (SELECT mmsi, time_bucket('10 minutes', event_time) AS b, event_time, geom
+                      FROM vessel_positions
+                      WHERE event_time > now() - interval '3 hours' AND sog_knots < 3 AND NOT suspect_jump) p
+                ORDER BY mmsi, b, event_time DESC)
             SELECT a.mmsi AS a, b.mmsi AS b, count(DISTINCT a.b) AS buckets
             FROM slow a JOIN slow b ON a.b = b.b AND a.mmsi < b.mmsi AND ST_DWithin(a.geom, b.geom, 926)
             GROUP BY 1, 2 HAVING count(DISTINCT a.b) >= 3""")
@@ -478,6 +486,7 @@ class AnalyticsWorker:
     def schedule(self) -> list[tuple[str, float, Callable[[Conn], Awaitable[RunLog]]]]:
         return [("baselines", 1800, self.job_baselines), ("vessels", 60, self.job_vessels),
                 ("dark", 300, self.job_dark), ("pairs", 60, self.job_pairs),
+                ("rendezvous", 600, self.job_rendezvous),
                 ("fleet", 300, self.job_fleet), ("zones", 60, self.job_zones), ("ml", 300, self.job_ml)]
 
     async def run_job(self, conn: Conn, name: str, fn: Callable[[Conn], Awaitable[RunLog]]) -> RunLog:

@@ -160,8 +160,8 @@ class LearnedPredictor:
 
 
 def train_learned(kind: str, Xtr: np.ndarray, Ltr: np.ndarray, Ytr: np.ndarray, Xca: np.ndarray, Lca: np.ndarray,
-                  Yca: np.ndarray, epochs: int = 12, batch: int = 512, lr: float = 2e-3, patience: int = 3,
-                  seed: int = 7, max_train: int = 150_000, log: Any = print) -> tuple[LearnedPredictor, dict[str, Any]]:
+                  Yca: np.ndarray, epochs: int = 30, batch: int = 512, lr: float = 2e-3, patience: int = 5,
+                  seed: int = 7, max_train: int = 300_000, log: Any = print) -> tuple[LearnedPredictor, dict[str, Any]]:
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
     if len(Xtr) > max_train:
@@ -169,6 +169,7 @@ def train_learned(kind: str, Xtr: np.ndarray, Ltr: np.ndarray, Ytr: np.ndarray, 
         Xtr, Ltr, Ytr = Xtr[pick], Ltr[pick], Ytr[pick]
     model: nn.Module = LSTMResidual() if kind == "lstm" else TransformerResidual()
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
+    schedule = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=epochs, eta_min=lr / 50)
     xt = torch.from_numpy(_inputs(Xtr))
     lt = torch.from_numpy(_last_feats(Ltr))
     yt = torch.from_numpy(((Ytr - dead_reckoning(Ltr)) / 10.0).astype(np.float32))
@@ -186,6 +187,7 @@ def train_learned(kind: str, Xtr: np.ndarray, Ltr: np.ndarray, Ytr: np.ndarray, 
             nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
             total += float(loss.detach()) * len(idx)
+        schedule.step()
         cand = LearnedPredictor(kind, {k: v.detach().clone() for k, v in model.state_dict().items()})
         ade = float(errors_nm(cand.predict(Xca, Lca), Yca).mean())
         history.append({"epoch": ep + 1, "train_loss": round(total / len(perm), 5), "calib_ade_nm": round(ade, 4)})

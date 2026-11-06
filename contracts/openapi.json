@@ -1660,6 +1660,26 @@
         "title": "Envelope[list[VoyageRow]]",
         "type": "object"
       },
+      "Envelope_list_WindowMetric__": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/WindowMetric"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/services__api__v1__common__Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "title": "Envelope[list[WindowMetric]]",
+        "type": "object"
+      },
       "Envelope_list_ZoneEvent__": {
         "properties": {
           "data": {
@@ -3553,6 +3573,67 @@
           "msg_type"
         ],
         "title": "Position",
+        "type": "object"
+      },
+      "PositionLatency": {
+        "properties": {
+          "max_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Ms"
+          },
+          "p50_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P50 Ms"
+          },
+          "p95_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Ms"
+          },
+          "p99_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P99 Ms"
+          },
+          "samples": {
+            "title": "Samples",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "samples",
+          "p50_ms",
+          "p95_ms",
+          "p99_ms",
+          "max_ms"
+        ],
+        "title": "PositionLatency",
         "type": "object"
       },
       "PositionRow": {
@@ -5769,6 +5850,67 @@
         "title": "WhoAmI",
         "type": "object"
       },
+      "WindowMetric": {
+        "properties": {
+          "active_vessels": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Vessels"
+          },
+          "mean_sog_knots": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean Sog Knots"
+          },
+          "positions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Positions"
+          },
+          "region": {
+            "title": "Region",
+            "type": "string"
+          },
+          "window_end": {
+            "format": "date-time",
+            "title": "Window End",
+            "type": "string"
+          },
+          "window_start": {
+            "format": "date-time",
+            "title": "Window Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window_start",
+          "window_end",
+          "region",
+          "active_vessels",
+          "positions",
+          "mean_sog_knots"
+        ],
+        "title": "WindowMetric",
+        "type": "object"
+      },
       "Zone": {
         "properties": {
           "alert_rules": {
@@ -6798,6 +6940,71 @@
         ]
       }
     },
+    "/api/v1/fleet/windows": {
+      "get": {
+        "operationId": "fleet_windows_api_v1_fleet_windows_get",
+        "parameters": [
+          {
+            "description": "region id; omit for all regions",
+            "in": "query",
+            "name": "region",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "region id; omit for all regions",
+              "title": "Region"
+            }
+          },
+          {
+            "description": "how far back to read",
+            "in": "query",
+            "name": "minutes",
+            "required": false,
+            "schema": {
+              "default": 60,
+              "description": "how far back to read",
+              "maximum": 1440,
+              "minimum": 1,
+              "title": "Minutes",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_list_WindowMetric__"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rolling 5-minute fleet metrics per region (Spark Structured Streaming)",
+        "tags": [
+          "fleet"
+        ]
+      }
+    },
     "/api/v1/health": {
       "get": {
         "operationId": "health_v1_api_v1_health_get",
@@ -6839,6 +7046,27 @@
           }
         },
         "summary": "Live AIS ingestion health",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/api/v1/health/latency": {
+      "get": {
+        "operationId": "position_latency_api_v1_health_latency_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PositionLatency"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Recent position latency, from the AISStream socket to the API event bus",
         "tags": [
           "health"
         ]

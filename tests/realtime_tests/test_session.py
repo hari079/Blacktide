@@ -32,7 +32,7 @@ def test_snapshot_then_coalesced_throttled_delta() -> None:
     snap = s.snapshot(sub(), [u(1), u(2)], 100.0, NOW, "subscribe")
     assert snap["seq"] == 1 and snap["mode"] == "vessels" and snap["total"] == 2
     s.on_positions([u(1, lon=-0.9), u(1, lon=-0.8), u(3)])
-    d = s.flush(100.5, NOW)  # vessel 1 was sent 0.5 s ago (snapshot): held; 3 is new: sent
+    d = s.flush(100.2, NOW)  # vessel 1 was sent 0.2 s ago (snapshot): held; 3 is new: sent
     assert d and [x["mmsi"] for x in d["updates"]] == [3] and d["pending"] == 1 and d["seq"] == 2
     d = s.flush(102.0, NOW)
     assert d and d["updates"][0]["mmsi"] == 1 and d["updates"][0]["lon"] == -0.8  # coalesced to latest

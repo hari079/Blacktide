@@ -16,6 +16,8 @@ from services.api.v1.config import get_api_settings
 from services.api.v1.db import close_pool, open_pool
 from services.realtime.bus import get_bus
 from services.realtime.feed import DbChangeFeed
+from services.realtime.kafka_feed import KafkaPositionFeed
+from ship_analytics.kafka import get_kafka_settings
 from ship_analytics.logging import get_correlation_id
 
 V1_PREFIX = "/api/v1"
@@ -69,21 +71,24 @@ async def pool_lifespan() -> AsyncIterator[None]:
     await open_pool()
     settings = get_api_settings()
     stop = asyncio.Event()
-    feed_task = None
+    tasks: list[asyncio.Task[None]] = []
     if settings.realtime_feed:
-        feed = DbChangeFeed(settings.database_url, get_bus())
-        feed_task = asyncio.create_task(feed.run(stop), name="realtime-feed")
+        kafka = settings.realtime_source == "kafka"
+        feed = DbChangeFeed(settings.database_url, get_bus(), positions=not kafka)
+        tasks.append(asyncio.create_task(feed.run(stop), name="realtime-feed"))
+        if kafka:
+            positions = KafkaPositionFeed(get_kafka_settings(), settings.database_url, get_bus(), feed.zones)
+            tasks.append(asyncio.create_task(positions.run(stop), name="kafka-positions"))
     try:
         yield
     finally:
         stop.set()
-        if feed_task is not None:
-            await asyncio.gather(feed_task, return_exceptions=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
         await close_pool()
 
 
 def create_app() -> FastAPI:
-    """Standalone v1 app (used by tests and contract export; production uses services.api.main)."""
+    """The v1 application; ``services.api.main`` adds tracing and metrics on top."""
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:

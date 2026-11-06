@@ -11,7 +11,7 @@ from services.api.v1.auth import Viewer
 from services.api.v1.common import Envelope, make_meta, parse_bbox, window_seconds
 from services.api.v1.db import fetch_all, fetch_one, get_conn
 from services.api.v1.queries import DBConn
-from services.api.v1.schemas import DensityCollection, FleetSummary, RegionCoverage
+from services.api.v1.schemas import DensityCollection, FleetSummary, RegionCoverage, WindowMetric
 
 router = APIRouter(prefix="/api/v1/fleet", tags=["fleet"])
 Conn = Annotated[DBConn, Depends(get_conn)]
@@ -68,6 +68,32 @@ async def fleet_summary(
         "aisstream", totals["newest"], window=window,
         notes=["messages_per_min counts accepted position reports.",
                "Coverage reflects AISStream receiver density, not true traffic."]))
+
+
+@router.get("/windows", response_model=Envelope[list[WindowMetric]],
+            summary="Rolling 5-minute fleet metrics per region (Spark Structured Streaming)")
+async def fleet_windows(
+    _: Viewer, conn: Conn,
+    region: Annotated[str | None, Query(description="region id; omit for all regions")] = None,
+    minutes: Annotated[int, Query(ge=1, le=1440, description="how far back to read")] = 60,
+) -> Envelope[list[WindowMetric]]:
+    rows = await fetch_all(conn, """
+        SELECT window_start, window_end, dimensions_json->>'region' AS region,
+               max(value) FILTER (WHERE metric_name = 'active_vessels') AS active_vessels,
+               max(value) FILTER (WHERE metric_name = 'positions') AS positions,
+               max(value) FILTER (WHERE metric_name = 'mean_sog_knots') AS mean_sog_knots
+        FROM window_metric
+        WHERE window_end > now() - make_interval(mins => %s)
+          AND (%s::text IS NULL OR dimensions_json->>'region' = %s)
+        GROUP BY 1, 2, 3 ORDER BY 1 DESC, 3""", [minutes, region, region])
+    data = [WindowMetric(
+        window_start=r["window_start"], window_end=r["window_end"], region=r["region"],
+        active_vessels=None if r["active_vessels"] is None else int(r["active_vessels"]),
+        positions=None if r["positions"] is None else int(r["positions"]),
+        mean_sog_knots=None if r["mean_sog_knots"] is None else round(r["mean_sog_knots"], 2),
+    ) for r in rows]
+    return Envelope(data=data, meta=make_meta("derived", method="spark.sliding_window.5m_1m",
+                                              notes=["Vessel counts are approximate (HyperLogLog)."]))
 
 
 @router.get("/density", response_model=Envelope[DensityCollection],
