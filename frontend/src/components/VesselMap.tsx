@@ -1,6 +1,6 @@
 import "maplibre-gl/dist/maplibre-gl.css";
 import maplibregl, { type GeoJSONSource, type Map as MLMap } from "maplibre-gl";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Cluster, VesselUpdate } from "../useStream";
 import { CLASS_COLOR, OTHER_COLOR } from "../ui";
 
@@ -23,6 +23,9 @@ export default function VesselMap({ vessels, clusters, mode, center, zoom, onVie
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<MLMap | null>(null);
   const ready = useRef(false);
+  // Data can arrive before the style has loaded; this state re-runs the data effects once it has.
+  const [loaded, setLoaded] = useState(false);
+  const fitted = useRef<string | null>(null);
   const cb = useRef({ onView, onSelect });
   cb.current = { onView, onSelect };
 
@@ -68,10 +71,11 @@ export default function VesselMap({ vessels, clusters, mode, center, zoom, onVie
       });
       m.on("mouseleave", "vessels", () => popup.remove());
       ready.current = true;
+      setLoaded(true);
       emit();
     });
     m.on("moveend", emit);
-    return () => { m.remove(); ready.current = false; };
+    return () => { m.remove(); ready.current = false; setLoaded(false); fitted.current = null; };
   }, []);
 
   useEffect(() => { map.current?.flyTo({ center: [center[1], center[0]], zoom, duration: 900 }); }, [center[0], center[1], zoom]);
@@ -90,7 +94,7 @@ export default function VesselMap({ vessels, clusters, mode, center, zoom, onVie
       type: "FeatureCollection",
       features: mode === "clusters" ? (clusters ?? []).map((c) => ({ type: "Feature", geometry: { type: "Point", coordinates: [c.lon, c.lat] }, properties: { count: c.count } })) : [],
     });
-  }, [vessels, clusters, mode, selected]);
+  }, [vessels, clusters, mode, selected, loaded]);
 
   useEffect(() => {
     const m = map.current;
@@ -101,12 +105,15 @@ export default function VesselMap({ vessels, clusters, mode, center, zoom, onVie
     (m.getSource("lanes") as GeoJSONSource).setData(overlay?.lanes ?? EMPTY);
     if (overlay?.track?.geometry && overlay.track.geometry.type === "LineString") {
       const coords = overlay.track.geometry.coordinates as [number, number][];
-      if (coords.length > 1) {
+      // Fit once per track, not on every re-render (callers pass a fresh overlay object each render).
+      const key = `${coords.length}:${coords[0]}:${coords[coords.length - 1]}`;
+      if (coords.length > 1 && fitted.current !== key) {
+        fitted.current = key;
         const b = coords.reduce((bb, c) => bb.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0]));
         m.fitBounds(b, { padding: 80, maxZoom: 12, duration: 800 });
       }
     }
-  }, [overlay]);
+  }, [overlay, loaded]);
 
   return <div ref={el} className={className ?? "h-full w-full"} />;
 }
