@@ -19,7 +19,7 @@ function Row({ a, canTriage }: { a: S["Anomaly"]; canTriage: boolean }) {
   });
   const ev = a.evidence as Record<string, unknown>;
   return (
-    <div className="rounded-3xl border border-ink/5 bg-white p-4">
+    <div className="rounded-3xl border border-ink/5 bg-panel-2 p-4">
       <div className="flex flex-wrap items-center gap-3">
         <SeverityBadge severity={a.severity} />
         <span className="font-medium capitalize">{a.type.replace(/_/g, " ")}</span>
@@ -38,7 +38,7 @@ function Row({ a, canTriage }: { a: S["Anomaly"]; canTriage: boolean }) {
         </>}
         {a.status_by && <span className="text-xs text-ink-3">by {a.status_by} {fmt.ago(a.status_at)}</span>}
       </div>
-      {open && <pre className="mt-3 max-h-72 overflow-auto rounded-2xl bg-ink/[0.03] p-3 font-mono text-[11px] text-ink-2">{JSON.stringify(ev, null, 2)}</pre>}
+      {open && <pre className="mt-3 max-h-72 overflow-auto rounded-2xl bg-canvas p-3 font-mono text-[11px] text-ink-2">{JSON.stringify(ev, null, 2)}</pre>}
     </div>
   );
 }

@@ -1,20 +1,51 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ChevronRight, Loader2, ScanSearch, Sparkles, TrendingUp } from "lucide-react";
+import { Activity, Boxes, ChevronRight, Cpu, Gauge, Loader2, Radar as RadarIcon, ScanSearch, Siren, TrendingUp, Workflow } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Bar, BarChart, CartesianGrid, LabelList, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, LabelList, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api, fmt, type Envelope, type Page, type S } from "../api";
 import { REGIONS, useFilters } from "../Layout";
-import { Card, CardHeader, CLASS_COLOR, ErrorBox, Insight, OTHER_COLOR, Segmented, SeverityBadge, Spinner, Stat } from "../ui";
+import { BarSpark, Card, CardHeader, CLASS_COLOR, CountUp, ErrorBox, Insight, Meter, OTHER_COLOR, Radar, Segmented, SeverityBadge, Spinner, Stat, StatusPill } from "../ui";
 
-const tooltipStyle = { borderRadius: 14, border: "1px solid rgba(11,11,20,.08)", boxShadow: "0 8px 30px rgba(20,16,60,.12)", fontSize: 12 };
+export const tooltipStyle = { borderRadius: 2, border: "1px solid #34343c", background: "#141418", color: "#ededef", boxShadow: "0 12px 30px rgba(0,0,0,.6)", fontSize: 12 };
+export const axisTick = { fill: "#71717a", fontSize: 10.5, fontFamily: "Geist Mono, monospace" };
+const GRID = "#1f1f25";
+const OPEN_LIMIT = 500;
+
+interface WindowMetric { window_start: string; window_end: string; region: string; active_vessels: number | null; positions: number | null; mean_sog_knots: number | null }
+
+/** Headline KPIs across the top of the Command page. */
+function KpiStrip({ s, openCount }: { s: S["FleetSummary"]; openCount: number }) {
+  const lat = useQuery({ queryKey: ["latency"], refetchInterval: 5000, queryFn: () => api<{ p50_ms: number | null; p95_ms: number | null; samples: number }>("/health/latency") });
+  const models = useQuery({ queryKey: ["models"], queryFn: () => api<Envelope<S["ModelCardOut"][]>>("/models") });
+  const serving = new Set((models.data?.data ?? []).filter((m) => m.is_promoted).map((m) => m.name)).size;
+  const items = [
+    { icon: <RadarIcon size={12} />, label: "Active vessels", value: <CountUp value={s.active_vessels} />, sub: `${s.window} window` },
+    { icon: <TrendingUp size={12} />, label: "Reports / min", value: <CountUp value={s.messages_per_min} />, sub: `${fmt.int(s.positions)} positions` },
+    { icon: <Gauge size={12} />, label: "Latency p50", value: lat.data?.p50_ms != null ? <><CountUp value={lat.data.p50_ms} /><span className="text-[15px] text-ink-3"> ms</span></> : "—", sub: `p95 ${fmt.num(lat.data?.p95_ms, 0)} ms` },
+    { icon: <Siren size={12} />, label: "Open findings", value: <><CountUp value={openCount} />{openCount >= OPEN_LIMIT && "+"}</>, sub: openCount >= OPEN_LIMIT ? `showing the newest ${OPEN_LIMIT}` : "awaiting triage" },
+    { icon: <Cpu size={12} />, label: "Models serving", value: <CountUp value={serving} />, sub: "passed their gates" },
+    { icon: <Activity size={12} />, label: "Mean speed", value: <><CountUp value={s.mean_sog_knots ?? null} decimals={1} /><span className="text-[15px] text-ink-3"> kn</span></>, sub: "across active vessels" },
+  ];
+  return (
+    <div className="stagger grid grid-cols-2 gap-px border border-line bg-line md:grid-cols-3 lg:col-span-12 xl:grid-cols-6">
+      {items.map((k, i) => (
+        <div key={k.label} className="frame bg-panel p-4 transition-colors hover:bg-panel-2" style={{ ["--i" as string]: i }}>
+          <div className="label flex items-center gap-1.5">{k.icon}{k.label}</div>
+          <div className="num display mt-3 text-[30px] leading-none">{k.value}</div>
+          <div className="mt-2 font-mono text-[10.5px] text-ink-3">{k.sub}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function ActiveVessels({ s }: { s: S["FleetSummary"] }) {
   const [by, setBy] = useState<"class" | "region">("class");
   const parts = useMemo(() => {
     if (by === "region") {
       return s.coverage.map((c, i) => ({ key: c.region, label: REGIONS[c.region]?.label ?? c.region, n: c.vessels,
-        color: ["#6c4ef0", "#2a78d6", "#1baf7a", "#eb6834"][i] ?? OTHER_COLOR })).slice(0, 4);
+        color: ["#ededef", "#3b8ff0", "#22c48a", "#f07a45"][i] ?? OTHER_COLOR })).slice(0, 4);
     }
     const named = (["cargo", "tanker", "passenger"] as const).map((k) => ({ key: k, label: k, n: s.class_breakdown[k] ?? 0, color: CLASS_COLOR[k] }));
     const other = Object.entries(s.class_breakdown).filter(([k]) => !(k in CLASS_COLOR)).reduce((a, [, v]) => a + v, 0);
@@ -24,27 +55,27 @@ function ActiveVessels({ s }: { s: S["FleetSummary"] }) {
   const lead = [...parts].sort((a, b) => b.n - a.n)[0];
   return (
     <Card className="lg:col-span-5">
-      <CardHeader title="Active Vessels" sub={`Distinct vessels reporting in the ${s.window} window`} />
-      <div className="flex items-center gap-3">
-        <div className="num text-[44px] leading-none">{fmt.int(s.active_vessels)}</div>
-        <span className="flex items-center gap-1 rounded-full bg-good/10 px-2 py-1 text-xs font-semibold text-good">
-          <TrendingUp size={13} />{fmt.num(s.messages_per_min, 0)} reports/min
-        </span>
+      <CardHeader icon={<RadarIcon size={12} />} title="Active vessels" sub={`Distinct vessels reporting in the ${s.window} window`}
+        right={<StatusPill tone="good" pulse>Live</StatusPill>} />
+      <div className="flex items-end gap-3">
+        <CountUp value={s.active_vessels} className="num display text-[52px] leading-none" />
+        <span className="mb-1.5 font-mono text-[11px] text-good">+{fmt.num(s.messages_per_min, 0)} reports/min</span>
       </div>
-      <div className="mt-5"><Segmented value={by} onChange={setBy} options={[{ value: "class", label: "By Class" }, { value: "region", label: "By Region" }]} /></div>
-      <div className="mt-5 flex h-3 gap-[2px] overflow-hidden rounded-full" role="img" aria-label="share of active vessels">
-        {parts.map((p) => <div key={p.key} title={`${p.label}: ${fmt.int(p.n)}`} className="h-full first:rounded-l-full last:rounded-r-full" style={{ width: `${(p.n / total) * 100}%`, background: p.color }} />)}
+      <div className="mt-5"><Segmented value={by} onChange={setBy} options={[{ value: "class", label: "By class" }, { value: "region", label: "By region" }]} /></div>
+      <div className="mt-5 flex h-2 gap-[2px]" role="img" aria-label="share of active vessels">
+        {parts.map((p, i) => <div key={p.key} title={`${p.label}: ${fmt.int(p.n)}`} className="h-full origin-left animate-growx"
+          style={{ width: `${(p.n / total) * 100}%`, background: p.color, animationDelay: `${i * 90}ms` }} />)}
       </div>
-      <div className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4">
+      <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-4">
         {parts.map((p) => (
           <div key={p.key}>
-            <div className="num text-[22px]">{fmt.int(p.n)}</div>
-            <div className="label mt-0.5 flex items-center gap-1.5"><span className="h-2 w-2 rounded-full" style={{ background: p.color }} />{p.label}</div>
+            <CountUp value={p.n} className="num block text-[20px]" />
+            <div className="label mt-1 flex items-center gap-1.5"><span className="h-1.5 w-1.5" style={{ background: p.color }} />{p.label}</div>
           </div>
         ))}
       </div>
       <Insight action="Open live map" to="/map">
-        <b className="font-semibold text-ink">{fmt.pct(lead.n / total)}</b> of active traffic is {lead.label}; mean speed {fmt.num(s.mean_sog_knots)} kn.
+        <b className="font-medium text-ink">{fmt.pct(lead.n / total)}</b> of active traffic is {lead.label}; mean speed {fmt.num(s.mean_sog_knots)} kn.
       </Insight>
     </Card>
   );
@@ -52,41 +83,40 @@ function ActiveVessels({ s }: { s: S["FleetSummary"] }) {
 
 function FeedHealth() {
   const [series, setSeries] = useState<{ t: string; v: number }[]>([]);
-  const h = useQuery({
-    queryKey: ["ingestion-health"], refetchInterval: 5000,
-    queryFn: () => api<S["IngestionHealth"]>("/health/ingestion"),
-  });
+  const h = useQuery({ queryKey: ["ingestion-health"], refetchInterval: 5000, queryFn: () => api<S["IngestionHealth"]>("/health/ingestion") });
+  const producer = h.data?.instances.find((i) => i.instance.endsWith("-producer"));
+  const writer = h.data?.instances.find((i) => !i.instance.endsWith("-producer"));
   useEffect(() => {
-    const inst = h.data?.instances[0];
-    if (!inst) return;
-    const v = Object.values(inst.messages_per_sec_60s).reduce((a, b) => a + b, 0);
+    if (!producer) return;
+    const v = Object.values(producer.messages_per_sec_60s).reduce((a, b) => a + b, 0);
     setSeries((s) => [...s.slice(-59), { t: new Date().toLocaleTimeString("en-GB"), v: Math.round(v * 100) / 100 }]);
-  }, [h.data]);
-  const inst = h.data?.instances[0];
+  }, [h.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const rate = series.at(-1)?.v ?? 0;
+  const ok = h.data?.status === "ok";
   return (
     <Card className="lg:col-span-4">
-      <CardHeader title="Feed Health" sub="AISStream messages per second, rolling 60 s" />
+      <CardHeader icon={<Workflow size={12} />} title="Feed health" sub="AISStream messages per second, rolling 60 s"
+        right={<StatusPill tone={ok ? "good" : "warning"} pulse>{h.data?.status ?? "…"}</StatusPill>} />
       {h.isLoading ? <Spinner /> : h.error ? <ErrorBox error={h.error} /> : (
         <>
           <div className="flex items-end justify-between gap-3">
-            <div className="num text-[44px] leading-none">{fmt.num(rate)}<span className="ml-1 text-base font-medium text-ink-3">msg/s</span></div>
+            <div className="flex items-baseline gap-2"><CountUp value={rate} decimals={1} className="num display text-[52px] leading-none" /><span className="font-mono text-[11px] text-ink-3">MSG/S</span></div>
             <div className="h-16 w-44">
               <ResponsiveContainer>
                 <LineChart data={series}>
                   <Tooltip contentStyle={tooltipStyle} formatter={(v: number) => [`${v} msg/s`, "rate"]} labelFormatter={(l) => l} />
-                  <Line type="monotone" dataKey="v" stroke="#6c4ef0" strokeWidth={2} dot={false} isAnimationActive={false} />
+                  <Line type="monotone" dataKey="v" stroke="#ededef" strokeWidth={1.5} dot={false} isAnimationActive={false} />
                 </LineChart>
               </ResponsiveContainer>
             </div>
           </div>
-          <div className="mt-5 grid grid-cols-3 gap-3">
-            <Stat label="reject rate" value={fmt.pct(inst?.reject_rate, 2)} />
-            <Stat label="queue depth" value={fmt.int(inst?.queue_depth)} />
-            <Stat label="reconnects" value={fmt.int(inst?.reconnect_count)} />
+          <div className="mt-6 grid grid-cols-3 gap-px border border-line bg-line">
+            <div className="bg-panel p-3"><Stat label="reject rate" value={fmt.pct(writer?.reject_rate, 2)} /></div>
+            <div className="bg-panel p-3"><Stat label="queue depth" value={fmt.int(producer?.queue_depth)} /></div>
+            <div className="bg-panel p-3"><Stat label="reconnects" value={fmt.int(producer?.reconnect_count)} /></div>
           </div>
           <Insight>
-            Status <b className="font-semibold text-ink">{h.data?.status}</b> · last message {fmt.num(inst?.last_message_age_s)} s ago · {fmt.int(h.data?.active_vessels.last_5_min)} vessels in 5 min.
+            Last message {fmt.num(producer?.last_message_age_s)} s ago · {fmt.int(h.data?.active_vessels.last_5_min)} vessels in 5 min · flush {fmt.num(writer?.last_flush_ms)} ms.
           </Insight>
         </>
       )}
@@ -104,23 +134,22 @@ function Recommended({ a }: { a?: S["Anomaly"] }) {
     onSuccess: (r) => nav(`/investigations/${r.data.id}`),
   });
   return (
-    <section className="relative overflow-hidden rounded-4xl bg-gradient-to-br from-brand-700 via-brand-500 to-[#4f46e5] p-6 text-white shadow-glow lg:col-span-3">
-      <div className="pointer-events-none absolute -right-16 -top-16 h-48 w-48 rounded-full bg-sky-300/30 blur-2xl" />
-      <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-white/80"><Sparkles size={14} /> Recommended investigation</div>
-      {a ? (
-        <>
-          <h3 className="mt-3 text-xl font-semibold leading-snug">{fmt.label(a.type)} · MMSI {a.mmsi}</h3>
-          <p className="mt-2 line-clamp-3 text-sm text-white/80">{String((a.evidence as { summary?: string }).summary ?? "")}</p>
-          <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-white/15 py-1 pl-1 pr-3 text-xs">
-            <span className="rounded-full bg-white px-2 py-0.5"><SeverityBadge severity={a.severity} /></span> detected {fmt.ago(a.detected_at)}
-          </div>
-          <button onClick={() => run.mutate()} disabled={run.isPending}
-            className="mt-5 flex w-full items-center justify-center gap-2 rounded-2xl bg-white py-3 text-sm font-semibold text-brand-700 hover:bg-brand-50 disabled:opacity-70">
-            {run.isPending ? <><Loader2 size={15} className="animate-spin" /> Agents investigating…</> : <><ScanSearch size={15} /> Run grounded investigation <ChevronRight size={14} /></>}
-          </button>
-          {run.error && <div className="mt-2 text-xs text-white/90">{(run.error as Error).message}</div>}
-        </>
-      ) : <p className="mt-3 text-sm text-white/80">No high-severity findings are open.</p>}
+    <section className="frame relative overflow-hidden border border-line-2 bg-panel-2 p-5 lg:col-span-3">
+      <div className="pointer-events-none absolute -right-10 -top-10 opacity-60"><Radar size={170} blips={a ? [{ x: 62, y: 38 }] : []} /></div>
+      <div className="relative">
+        <div className="label flex items-center gap-2"><ScanSearch size={12} />Recommended investigation</div>
+        {a ? (
+          <>
+            <h3 className="mt-4 text-[20px] font-medium leading-snug tracking-tight">{fmt.label(a.type)}<br /><span className="font-mono text-[14px] text-ink-2">MMSI {a.mmsi}</span></h3>
+            <p className="mt-3 line-clamp-3 text-[13px] leading-relaxed text-ink-2">{String((a.evidence as { summary?: string }).summary ?? "")}</p>
+            <div className="mt-4 flex items-center gap-2 text-[12px] text-ink-3"><SeverityBadge severity={a.severity} /> detected {fmt.ago(a.detected_at)}</div>
+            <button onClick={() => run.mutate()} disabled={run.isPending} className="btn-primary mt-5 w-full !py-2.5">
+              {run.isPending ? <><Loader2 size={14} className="animate-spin" /> Agents investigating…</> : <>Run grounded investigation <ChevronRight size={14} /></>}
+            </button>
+            {run.error && <div className="mt-2 text-xs text-critical">{(run.error as Error).message}</div>}
+          </>
+        ) : <p className="mt-4 text-sm text-ink-3">No high-severity findings are open.</p>}
+      </div>
     </section>
   );
 }
@@ -136,28 +165,29 @@ function AnomalyPipeline({ s, open }: { s: S["FleetSummary"]; open: S["Anomaly"]
   const max = Math.max(steps[0].n, 1);
   return (
     <Card className="lg:col-span-5">
-      <CardHeader title="Anomaly Pipeline" sub="From raw reports to findings that need an analyst" />
-      <div className="grid gap-4 sm:grid-cols-[150px_1fr]">
-        <div className="space-y-3">
-          <div className="rounded-3xl border border-ink/5 bg-white p-4"><Stat label="vessels flagged" value={fmt.pct(flaggedVessels / Math.max(1, s.active_vessels), 1)} /></div>
-          <div className="rounded-3xl border border-ink/5 bg-white p-4"><Stat label="open findings" value={fmt.int(open.length)} /></div>
+      <CardHeader icon={<Siren size={12} />} title="Anomaly pipeline" sub="From raw reports to findings that need an analyst" />
+      <div className="grid gap-px border border-line bg-line sm:grid-cols-[150px_1fr]">
+        <div className="grid gap-px bg-line">
+          <div className="bg-panel p-4"><Stat label="vessels flagged" value={fmt.pct(flaggedVessels / Math.max(1, s.active_vessels), 1)} /></div>
+          <div className="bg-panel p-4"><Stat label="open findings" value={<CountUp value={open.length} />} /></div>
         </div>
-        <div className="rounded-3xl border border-ink/5 bg-white p-4">
-          <div className="grid grid-cols-3 text-[10px] font-medium uppercase tracking-wider text-ink-3">{steps.map((st) => <div key={st.label}>{st.label}</div>)}</div>
+        <div className="bg-panel p-4">
+          <div className="grid grid-cols-3 font-mono text-[9.5px] uppercase tracking-wider text-ink-3">{steps.map((st) => <div key={st.label}>{st.label}</div>)}</div>
           <svg viewBox="0 0 300 90" className="my-3 h-24 w-full" preserveAspectRatio="none" role="img" aria-label="funnel">
-            {[0.3, 0.6, 1].map((o, i) => {
+            {[0.35, 0.6, 1].map((o, i) => {
               const h = (v: number) => 8 + 72 * Math.sqrt(v / max);
               const [a, b, c] = steps.map((x) => h(x.n));
               const k = 1 - i * 0.25;
               const path = `M0 ${45 - (a * k) / 2} C 80 ${45 - (a * k) / 2}, 70 ${45 - (b * k) / 2}, 150 ${45 - (b * k) / 2} S 230 ${45 - (c * k) / 2}, 300 ${45 - (c * k) / 2} L 300 ${45 + (c * k) / 2} C 230 ${45 + (c * k) / 2}, 220 ${45 + (b * k) / 2}, 150 ${45 + (b * k) / 2} S 70 ${45 + (a * k) / 2}, 0 ${45 + (a * k) / 2} Z`;
-              return <path key={i} d={path} fill="#6c4ef0" opacity={o * 0.55} />;
+              return <path key={i} d={path} fill="#ededef" opacity={o * 0.32} />;
             })}
+            <line x1="150" y1="0" x2="150" y2="90" stroke="#34343c" strokeDasharray="2 3" />
           </svg>
-          <div className="grid grid-cols-3">{steps.map((st) => <div key={st.label} className="num text-lg">{fmt.int(st.n)}</div>)}</div>
+          <div className="grid grid-cols-3">{steps.map((st) => <CountUp key={st.label} value={st.n} className="num block text-lg" />)}</div>
         </div>
       </div>
       <Insight tone={high ? "critical" : "brand"} action="Open triage queue" to="/anomalies">
-        <b className="font-semibold text-ink">{high}</b> high-severity findings are open; every one carries evidence fixes.
+        <b className="font-medium text-ink">{high}</b> high-severity findings are open; every one carries evidence fixes.
       </Insight>
     </Card>
   );
@@ -169,24 +199,82 @@ function TrafficByRegion({ s }: { s: S["FleetSummary"] }) {
   const top = data[0];
   return (
     <Card className="lg:col-span-7">
-      <CardHeader title="Traffic by Region" sub="Distinct vessels received per subscribed region" />
+      <CardHeader icon={<Boxes size={12} />} title="Traffic by region" sub="Distinct vessels received per subscribed region" />
       <div className="h-64">
         <ResponsiveContainer>
           <BarChart data={data} margin={{ top: 18, left: -12, right: 4 }}>
-            <CartesianGrid vertical={false} stroke="#ecebf3" />
-            <XAxis dataKey="name" tickLine={false} axisLine={false} tick={{ fill: "#8a89a0", fontSize: 11 }} />
-            <YAxis tickLine={false} axisLine={false} tick={{ fill: "#8a89a0", fontSize: 11 }} />
-            <Tooltip cursor={{ fill: "rgba(108,78,240,.06)" }} contentStyle={tooltipStyle}
+            <CartesianGrid vertical={false} stroke={GRID} />
+            <XAxis dataKey="name" tickLine={false} axisLine={false} tick={axisTick} interval={0} angle={-25} textAnchor="end" height={52} />
+            <YAxis tickLine={false} axisLine={false} tick={axisTick} />
+            <Tooltip cursor={{ fill: "rgba(255,255,255,.04)" }} contentStyle={tooltipStyle}
               formatter={(v: number, k: string) => [fmt.int(v), k === "vessels" ? "vessels" : "positions"]} />
-            <Bar dataKey="vessels" fill="#8f7cf5" radius={[10, 10, 4, 4]} maxBarSize={72} isAnimationActive={false}>
-              <LabelList dataKey="vessels" position="top" formatter={(v: number) => fmt.int(v)} style={{ fill: "#0b0b14", fontSize: 12, fontWeight: 600 }} />
+            <Bar dataKey="vessels" fill="#ededef" maxBarSize={44} animationDuration={900}>
+              <LabelList dataKey="vessels" position="top" formatter={(v: number) => fmt.int(v)} style={{ fill: "#a1a1aa", fontSize: 10.5, fontFamily: "Geist Mono, monospace" }} />
             </Bar>
           </BarChart>
         </ResponsiveContainer>
       </div>
       {top && <Insight action="Coverage notes" to="/models">
-        {top.name} carries <b className="font-semibold text-ink">{fmt.pct(top.vessels / total)}</b> of observed vessels; low counts elsewhere reflect AISStream receiver coverage.
+        {top.name} carries <b className="font-medium text-ink">{fmt.pct(top.vessels / total)}</b> of observed vessels; low counts elsewhere reflect AISStream receiver coverage.
       </Insight>}
+    </Card>
+  );
+}
+
+/** Spark Structured Streaming output: 5-minute windows sliding every minute. */
+function RollingWindows() {
+  const { region } = useFilters();
+  const q = useQuery({
+    queryKey: ["fleet-windows", region], refetchInterval: 30_000,
+    queryFn: () => api<Envelope<WindowMetric[]>>("/fleet/windows", { query: { minutes: 60, region: region === "all" ? undefined : region } }),
+  });
+  // Only completed windows: the newest ones are still filling and would understate traffic.
+  const rows = (q.data?.data ?? []).filter((r) => new Date(r.window_end).getTime() <= Date.now());
+  const latestEnd = rows[0]?.window_end;
+  const latest = rows.filter((r) => r.window_end === latestEnd && r.region !== "outside").sort((a, b) => (b.active_vessels ?? 0) - (a.active_vessels ?? 0));
+  const series = useMemo(() => {
+    const byEnd = new Map<string, number>();
+    for (const r of rows) if (r.region !== "outside") byEnd.set(r.window_end, (byEnd.get(r.window_end) ?? 0) + (r.active_vessels ?? 0));
+    return [...byEnd.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([t, v]) => ({ t: new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }), v }));
+  }, [rows]);
+  const max = latest[0]?.active_vessels ?? 1;
+  return (
+    <Card className="lg:col-span-12">
+      <CardHeader icon={<Workflow size={12} />} title="Rolling fleet metrics" sub="Spark Structured Streaming · completed 5-minute windows, sliding every minute · last hour"
+        right={<span className="font-mono text-[11px] text-ink-3">{latestEnd ? `window ending ${new Date(latestEnd).toLocaleTimeString("en-GB")}` : ""}</span>} />
+      {q.isLoading ? <Spinner /> : q.error ? <ErrorBox error={q.error} /> : rows.length === 0 ? (
+        <div className="text-sm text-ink-3">No windows yet. The Spark job writes one every 30 seconds once data is flowing.</div>
+      ) : (
+        <div className="grid gap-6 lg:grid-cols-[1.3fr_1fr]">
+          <div>
+            <div className="mb-3 flex items-baseline gap-3">
+              <CountUp value={series.at(-1)?.v} className="num display text-[40px] leading-none" />
+              <span className="label">active vessels · latest window</span>
+            </div>
+            <div className="h-44">
+              <ResponsiveContainer>
+                <AreaChart data={series} margin={{ left: -18, right: 4, top: 6 }}>
+                  <defs>
+                    <linearGradient id="winFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#ededef" stopOpacity={0.25} /><stop offset="100%" stopColor="#ededef" stopOpacity={0} /></linearGradient>
+                  </defs>
+                  <CartesianGrid vertical={false} stroke={GRID} />
+                  <XAxis dataKey="t" tickLine={false} axisLine={false} tick={axisTick} minTickGap={24} />
+                  <YAxis tickLine={false} axisLine={false} tick={axisTick} />
+                  <Tooltip contentStyle={tooltipStyle} formatter={(v: number) => [fmt.int(v), "active vessels"]} />
+                  <Area type="monotone" dataKey="v" stroke="#ededef" strokeWidth={1.5} fill="url(#winFill)" animationDuration={900} />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+          <div className="grid content-start gap-3">
+            {latest.slice(0, 7).map((r, k) => (
+              <Meter key={r.region} label={REGIONS[r.region]?.label ?? r.region} value={r.active_vessels ?? 0} max={max} delay={k * 70}
+                right={<>{fmt.int(r.active_vessels)} <span className="text-ink-3">· {fmt.num(r.mean_sog_knots)} kn</span></>} />
+            ))}
+            <div className="mt-1 flex items-center gap-2 font-mono text-[10.5px] text-ink-3"><BarSpark values={series.slice(-10).map((x) => x.v)} className="!h-5" /> vessel counts are approximate (HyperLogLog)</div>
+          </div>
+        </div>
+      )}
     </Card>
   );
 }
@@ -200,7 +288,7 @@ export default function Overview() {
   });
   const open = useQuery({
     queryKey: ["anomalies-open", bbox], refetchInterval: 30_000,
-    queryFn: () => api<Page<S["Anomaly"]>>("/anomalies", { query: { status: "open", bbox, limit: 500 } }),
+    queryFn: () => api<Page<S["Anomaly"]>>("/anomalies", { query: { status: "open", bbox, limit: OPEN_LIMIT } }),
   });
   if (summary.isLoading) return <Spinner label="Loading fleet picture" />;
   if (summary.error) return <ErrorBox error={summary.error} />;
@@ -209,12 +297,14 @@ export default function Overview() {
   const sevRank: Record<string, number> = { critical: 4, high: 3, medium: 2, low: 1, info: 0 };
   const rec = [...openList].sort((a, b) => sevRank[b.severity] - sevRank[a.severity] || b.detected_at.localeCompare(a.detected_at))[0];
   return (
-    <div className="grid gap-5 lg:grid-cols-12">
+    <div className="stagger grid gap-4 lg:grid-cols-12">
+      <KpiStrip s={s} openCount={openList.length} />
       <ActiveVessels s={s} />
       <FeedHealth />
       <Recommended a={rec} />
       <AnomalyPipeline s={s} open={openList} />
       <TrafficByRegion s={s} />
+      <RollingWindows />
     </div>
   );
 }

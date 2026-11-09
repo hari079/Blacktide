@@ -4,8 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import type { Cluster, VesselUpdate } from "../useStream";
 import { CLASS_COLOR, OTHER_COLOR } from "../ui";
 
-// Light vector basemap (CARTO Positron, OSM data; attribution rendered by the style).
-const STYLE = "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json";
+// Dark vector basemap (CARTO Dark Matter, OSM data; attribution rendered by the style).
+const STYLE = "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json";
 const EMPTY = { type: "FeatureCollection", features: [] } as GeoJSON.FeatureCollection;
 
 export interface Overlay {
@@ -39,12 +39,12 @@ export default function VesselMap({ vessels, clusters, mode, center, zoom, onVie
     };
     m.on("load", () => {
       for (const id of ["lanes", "track", "cone", "pred", "vessels", "clusters"]) m.addSource(id, { type: "geojson", data: EMPTY });
-      m.addLayer({ id: "lanes", type: "line", source: "lanes", paint: { "line-color": "#8f7cf5", "line-width": 2, "line-opacity": 0.35, "line-dasharray": [2, 2] } });
-      m.addLayer({ id: "cone", type: "fill", source: "cone", paint: { "fill-color": "#6c4ef0", "fill-opacity": 0.12 } });
-      m.addLayer({ id: "track", type: "line", source: "track", paint: { "line-color": "#6c4ef0", "line-width": 2.5 }, layout: { "line-cap": "round", "line-join": "round" } });
-      m.addLayer({ id: "pred", type: "circle", source: "pred", paint: { "circle-radius": 4, "circle-color": "#fff", "circle-stroke-color": "#6c4ef0", "circle-stroke-width": 2 } });
+      m.addLayer({ id: "lanes", type: "line", source: "lanes", paint: { "line-color": "#a1a1aa", "line-width": 1.5, "line-opacity": 0.45, "line-dasharray": [2, 2] } });
+      m.addLayer({ id: "cone", type: "fill", source: "cone", paint: { "fill-color": "#ededef", "fill-opacity": 0.08 } });
+      m.addLayer({ id: "track", type: "line", source: "track", paint: { "line-color": "#ededef", "line-width": 1.8 }, layout: { "line-cap": "round", "line-join": "round" } });
+      m.addLayer({ id: "pred", type: "circle", source: "pred", paint: { "circle-radius": 3.5, "circle-color": "#08080a", "circle-stroke-color": "#ededef", "circle-stroke-width": 1.5 } });
       m.addLayer({ id: "clusters", type: "circle", source: "clusters", paint: {
-        "circle-color": "#6c4ef0", "circle-opacity": 0.85, "circle-stroke-color": "#fff", "circle-stroke-width": 2,
+        "circle-color": "#ededef", "circle-opacity": 0.14, "circle-stroke-color": "#ededef", "circle-stroke-width": 1,
         "circle-radius": ["interpolate", ["linear"], ["get", "count"], 1, 10, 50, 18, 500, 30],
       } });
       m.addLayer({ id: "cluster-count", type: "symbol", source: "clusters", layout: { "text-field": ["to-string", ["get", "count"]], "text-size": 11, "text-font": ["Open Sans Bold"] }, paint: { "text-color": "#fff" } });
@@ -52,7 +52,7 @@ export default function VesselMap({ vessels, clusters, mode, center, zoom, onVie
         "circle-radius": ["case", ["get", "selected"], 9, 5.5],
         "circle-color": ["match", ["get", "group"], "cargo", CLASS_COLOR.cargo, "tanker", CLASS_COLOR.tanker, "passenger", CLASS_COLOR.passenger, OTHER_COLOR],
         // 2px surface ring separates overlapping marks; a suspect jump is a status ring (legend: "suspect position").
-        "circle-stroke-color": ["case", ["get", "suspect"], "#d03b3b", "#ffffff"],
+        "circle-stroke-color": ["case", ["get", "suspect"], "#ef4444", "#08080a"],
         "circle-stroke-width": ["case", ["get", "suspect"], 3, ["get", "selected"], 3, 2],
       } });
       m.on("click", "vessels", (e) => { const f = e.features?.[0]; if (f) cb.current.onSelect?.(Number(f.properties?.mmsi)); });
@@ -75,7 +75,11 @@ export default function VesselMap({ vessels, clusters, mode, center, zoom, onVie
       emit();
     });
     m.on("moveend", emit);
-    return () => { m.remove(); ready.current = false; setLoaded(false); fitted.current = null; };
+    // MapLibre only re-measures on window resize. Watch the container too, so a map created before its
+    // layout settled (lazy route, hidden tab, panel toggles) still renders and requests tiles.
+    const observer = new ResizeObserver(() => m.resize());
+    observer.observe(el.current!);
+    return () => { observer.disconnect(); m.remove(); ready.current = false; setLoaded(false); fitted.current = null; };
   }, []);
 
   useEffect(() => { map.current?.flyTo({ center: [center[1], center[0]], zoom, duration: 900 }); }, [center[0], center[1], zoom]);

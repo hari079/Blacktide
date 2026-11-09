@@ -42,11 +42,11 @@ function Drawer({ mmsi, onClose, setOverlay }: { mmsi: number; onClose: () => vo
           </div>
           {p.photo.is_placeholder && <div className="mt-1 text-[10px] text-ink-3">Illustrative image (no licensed photo)</div>}
           <div className="mt-4 grid grid-cols-3 gap-2 text-center">
-            <div className="rounded-2xl bg-white p-2"><div className="num">{fmt.num(p.kinematics?.sog_knots)}</div><div className="label">kn</div></div>
-            <div className="rounded-2xl bg-white p-2"><div className="num">{fmt.num(p.kinematics?.cog_degrees, 0)}°</div><div className="label">course</div></div>
-            <div className="rounded-2xl bg-white p-2"><div className="num">{fmt.ago(p.position?.event_time)}</div><div className="label">last fix</div></div>
+            <div className="rounded-2xl bg-panel-2 p-2"><div className="num">{fmt.num(p.kinematics?.sog_knots)}</div><div className="label">kn</div></div>
+            <div className="rounded-2xl bg-panel-2 p-2"><div className="num">{fmt.num(p.kinematics?.cog_degrees, 0)}°</div><div className="label">course</div></div>
+            <div className="rounded-2xl bg-panel-2 p-2"><div className="num">{fmt.ago(p.position?.event_time)}</div><div className="label">last fix</div></div>
           </div>
-          <div className="mt-3 flex items-center justify-between rounded-2xl bg-white px-3 py-2 text-sm">
+          <div className="mt-3 flex items-center justify-between rounded-2xl bg-panel-2 px-3 py-2 text-sm">
             <span className="text-ink-2">Risk</span>
             <span className="flex items-center gap-2"><span className="num">{p.risk.risk_score == null ? "—" : fmt.num(p.risk.risk_score, 2)}</span><LevelBadge level={p.risk.level} /></span>
           </div>
@@ -94,7 +94,7 @@ export default function LiveMap() {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-[15px] font-semibold"><Radar size={16} className="text-brand-500" /> Live picture</div>
           <span className={clsx("flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold",
-            stream.status === "live" ? "bg-good/10 text-good" : "bg-warning/15 text-[#8a6100]")}>
+            stream.status === "live" ? "bg-good/10 text-good" : "bg-warning/15 text-warning")}>
             {stream.status === "live" ? <span className="live-dot" /> : <Activity size={12} />}{stream.status}
           </span>
         </div>
@@ -106,11 +106,11 @@ export default function LiveMap() {
           {(["cargo", "tanker", "passenger", "other"] as const).map((c) => (
             <button key={c} onClick={() => c !== "other" && toggle(c)} disabled={c === "other"}
               className={clsx("flex w-full items-center justify-between rounded-xl px-2 py-1 text-sm hover:bg-brand-50/60", classes.length && !classes.includes(c) && "opacity-40")}>
-              <span className="flex items-center gap-2 capitalize"><span className="h-3 w-3 rounded-full ring-2 ring-white" style={{ background: c === "other" ? OTHER_COLOR : CLASS_COLOR[c] }} />{c === "other" ? "other & unknown" : c}</span>
+              <span className="flex items-center gap-2 capitalize"><span className="h-3 w-3 rounded-full ring-2 ring-canvas" style={{ background: c === "other" ? OTHER_COLOR : CLASS_COLOR[c] }} />{c === "other" ? "other & unknown" : c}</span>
               <span className="num text-ink-2">{fmt.int(counts[c])}</span>
             </button>
           ))}
-          <div className="flex items-center gap-2 px-2 py-1 text-sm text-ink-2"><span className="h-3 w-3 rounded-full border-[3px] border-critical bg-white" />suspect position (jump)</div>
+          <div className="flex items-center gap-2 px-2 py-1 text-sm text-ink-2"><span className="h-3 w-3 rounded-full border-[3px] border-critical bg-panel-2" />suspect position (jump)</div>
         </div>
         <p className="mt-2 text-[11px] text-ink-3">Click a class to filter the stream. Zoom out below 7 for server-side clusters.</p>
         <button onClick={() => setLanesOn((x) => !x)} className={clsx("chip mt-3", lanesOn && "chip-active")}><Waypoints size={13} />Learned lanes (Channel)</button>

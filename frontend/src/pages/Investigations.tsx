@@ -57,7 +57,7 @@ function PlainAnswer({ plain }: { plain: Plain }) {
                   {g.items.map((p, i) => {
                     const T = TONE[p.tone];
                     return (
-                      <li key={i} className="flex gap-2.5 rounded-2xl bg-white/80 px-3 py-2.5 text-[14px] leading-relaxed text-ink-2">
+                      <li key={i} className="flex gap-2.5 rounded-2xl bg-panel-2 px-3 py-2.5 text-[14px] leading-relaxed text-ink-2">
                         <T.icon size={16} className={clsx("mt-0.5 shrink-0", T.cls)} />
                         <span>{p.label && <b className="font-semibold text-ink">{p.label}. </b>}{p.text}<Cites ids={p.claim_ids} /></span>
                       </li>
@@ -70,7 +70,7 @@ function PlainAnswer({ plain }: { plain: Plain }) {
         );
       })}
       {plain.glossary.length > 0 && (
-        <div className="rounded-2xl border border-ink/5 bg-white/60 px-4 py-3">
+        <div className="rounded-2xl border border-ink/5 bg-panel-2 px-4 py-3">
           <div className="label mb-1">What the terms mean</div>
           <dl className="grid gap-x-4 gap-y-1 text-[13px] sm:grid-cols-[auto_1fr]">
             {plain.glossary.map((g) => <Fragment key={g.term}><dt className="font-semibold text-ink">{g.term}</dt><dd className="text-ink-2">{g.meaning}</dd></Fragment>)}
@@ -101,7 +101,7 @@ function ReportView({ inv }: { inv: Inv }) {
       <div className="space-y-3">
         <div className="flex items-center gap-2 text-critical"><CircleSlash size={18} /> <b>Report withheld by the validator</b></div>
         <p className="text-sm text-ink-2">These claims did not match the database, so nothing was released:</p>
-        <pre className="max-h-80 overflow-auto rounded-2xl bg-ink/[0.03] p-3 font-mono text-xs">{JSON.stringify(inv.validation?.blocking ?? inv.validation, null, 2)}</pre>
+        <pre className="max-h-80 overflow-auto rounded-2xl bg-canvas p-3 font-mono text-xs">{JSON.stringify(inv.validation?.blocking ?? inv.validation, null, 2)}</pre>
       </div>
     );
   }
@@ -131,13 +131,13 @@ function ReportView({ inv }: { inv: Inv }) {
           <button className="link-btn" onClick={exportPdf} disabled={pdfBusy}><Download size={13} />{pdfBusy ? "Exporting…" : "PDF"}</button>
         </div>
       </div>
-      {r.question && <div className="mt-4 rounded-2xl bg-white px-4 py-3 text-sm italic text-ink-2">“{r.question}”</div>}
-      <div className="mt-4 rounded-3xl bg-gradient-to-br from-brand-50 to-sky-50 p-5">
+      {r.question && <div className="mt-4 rounded-2xl bg-panel-2 px-4 py-3 text-sm italic text-ink-2">“{r.question}”</div>}
+      <div className="mt-4 rounded-3xl border border-line bg-panel-2 p-5">
         <div className="mb-3 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-brand-600"><Sparkles size={13} />Answer</div>
         {r.plain ? (
           <>
             <PlainAnswer plain={r.plain} />
-            <details className="group mt-4 rounded-2xl border border-ink/5 bg-white/60 px-4 py-3">
+            <details className="group mt-4 rounded-2xl border border-ink/5 bg-panel-2 px-4 py-3">
               <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[13px] font-medium text-ink-2">
                 <ChevronDown size={14} className="transition group-open:rotate-180" />Technical detail for analysts
               </summary>
@@ -160,7 +160,7 @@ function ReportView({ inv }: { inv: Inv }) {
             {s.claim_ids.map((id) => {
               const c = claims[id];
               return (
-                <div id={id} key={id} className="flex gap-3 rounded-2xl border border-ink/5 bg-white px-3 py-2 target:ring-2 target:ring-brand-400">
+                <div id={id} key={id} className="flex gap-3 rounded-2xl border border-ink/5 bg-panel-2 px-3 py-2 target:ring-2 target:ring-brand-400">
                   <span className="mt-0.5 font-mono text-[11px] text-ink-3">{id}</span>
                   <div className="min-w-0 flex-1">
                     <div className="text-sm">{c.text}</div>

@@ -3,55 +3,92 @@
 @tailwind utilities;
 
 :root {
-  color-scheme: light;
-  --surface: #fcfcfb;
-  --text-1: #0b0b14;
-  --text-2: #4b4a5c;
-  --text-3: #8a89a0;
-  --grid: #ecebf3;
+  color-scheme: dark;
+  --canvas: #08080a;
+  --grid: rgba(255, 255, 255, 0.035);
 }
 
-html, body, #root { height: 100%; }
+html, body, #root { min-height: 100%; }
 
 body {
-  @apply font-sans text-ink antialiased;
-  /* Aurora backdrop: the reference's soft lilac canvas, pushed toward a futuristic glow. */
-  background:
-    radial-gradient(1200px 600px at 8% -10%, rgba(140, 110, 255, 0.22), transparent 60%),
-    radial-gradient(900px 500px at 105% 5%, rgba(64, 196, 255, 0.18), transparent 60%),
-    radial-gradient(800px 600px at 50% 120%, rgba(255, 120, 200, 0.12), transparent 60%),
-    #eef0f8;
+  @apply bg-canvas font-sans text-ink antialiased;
+  font-feature-settings: "ss01", "cv11";
+  /* Fine engineering grid, fading toward the bottom of the viewport. */
+  background-image:
+    linear-gradient(var(--grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 48px 48px;
   background-attachment: fixed;
 }
 
+::selection { background: rgba(255, 255, 255, 0.85); color: #08080a; }
+
+* { scrollbar-width: thin; scrollbar-color: #34343c transparent; }
+
 @layer components {
-  .glass {
-    @apply rounded-4xl border border-white/70 bg-white/80 shadow-card backdrop-blur-xl;
+  /* Panels: flat, hairline-bordered, square. */
+  .glass { @apply relative border border-line bg-panel shadow-card; }
+  .glass-strong { @apply relative border border-line-2 bg-panel/95 shadow-card backdrop-blur-md; }
+  .frame { @apply relative; }
+  /* Corner ticks, the signature of the style: they light up on hover. */
+  .frame::before, .frame::after {
+    content: ""; position: absolute; width: 9px; height: 9px; pointer-events: none;
+    border-color: rgba(255, 255, 255, 0.28); transition: border-color .25s ease, width .25s ease, height .25s ease;
   }
-  .glass-strong { @apply rounded-4xl border border-white/80 bg-white/95 shadow-card backdrop-blur-xl; }
-  .pill { @apply inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-medium transition; }
-  .pill-active { @apply bg-ink text-white shadow-sm; }
-  .pill-idle { @apply text-ink-2 hover:bg-white/70 hover:text-ink; }
-  .chip { @apply inline-flex items-center gap-1 rounded-full border border-ink/10 bg-white px-3 py-1 text-xs font-medium text-ink-2; }
-  .chip-active { @apply border-ink bg-ink text-white; }
-  .icon-btn { @apply grid h-9 w-9 place-items-center rounded-full border border-ink/10 bg-white/80 text-ink-2 hover:text-ink; }
-  .card-title { @apply text-[17px] font-semibold tracking-tight text-ink; }
-  .card-sub { @apply text-[13px] text-ink-3; }
-  .label { @apply text-[11px] font-medium uppercase tracking-wider text-ink-3; }
-  .num { @apply font-semibold tabular-nums tracking-tight; }
-  .insight { @apply flex items-center gap-2 rounded-2xl border border-ink/5 bg-brand-50/60 px-3 py-2 text-[13px] text-ink-2; }
-  .link-btn { @apply inline-flex items-center gap-1 rounded-full border border-ink/10 bg-white px-3 py-1.5 text-[12px] font-medium text-brand-600 hover:border-brand-400; }
-  .btn-primary { @apply inline-flex items-center justify-center gap-2 rounded-full bg-ink px-4 py-2 text-sm font-medium text-white hover:bg-brand-700 disabled:opacity-50; }
-  .input { @apply w-full rounded-2xl border border-ink/10 bg-white/90 px-4 py-2.5 text-sm outline-none focus:border-brand-400 focus:ring-2 focus:ring-brand-200; }
-  .table-row { @apply border-b border-ink/5 hover:bg-brand-50/40; }
+  .frame::before { top: -1px; left: -1px; border-top-width: 1px; border-left-width: 1px; }
+  .frame::after { bottom: -1px; right: -1px; border-bottom-width: 1px; border-right-width: 1px; }
+  .frame:hover::before, .frame:hover::after { border-color: rgba(255, 255, 255, 0.85); width: 14px; height: 14px; }
+
+  /* Navigation and buttons. */
+  .pill { @apply inline-flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-medium transition-colors; }
+  .pill-active { @apply text-ink; box-shadow: inset 0 -1px 0 #ededef; }
+  .pill-idle { @apply text-ink-3 hover:text-ink; }
+  .chip { @apply inline-flex items-center gap-1 border border-line bg-panel-2 px-2.5 py-1 font-mono text-[11px] uppercase tracking-wider text-ink-2 transition-colors hover:border-line-2 hover:text-ink; }
+  .chip-active { @apply border-ink bg-ink text-canvas hover:text-canvas; }
+  .icon-btn { @apply grid h-8 w-8 place-items-center border border-line bg-panel text-ink-2 transition-colors hover:border-line-2 hover:text-ink; }
+  .btn-primary { @apply inline-flex items-center justify-center gap-2 bg-ink px-4 py-2 text-[13px] font-medium text-canvas transition-all hover:bg-white hover:shadow-glow disabled:opacity-40 disabled:hover:shadow-none; }
+  .btn-ghost { @apply inline-flex items-center justify-center gap-2 border border-line-2 px-4 py-2 text-[13px] font-medium text-ink transition-colors hover:border-ink hover:bg-white/[0.03]; }
+  .link-btn { @apply inline-flex items-center gap-1 border border-line px-2.5 py-1.5 font-mono text-[11px] uppercase tracking-wider text-ink-2 transition-colors hover:border-ink hover:text-ink; }
+
+  /* Type. */
+  .card-title { @apply text-[15px] font-medium tracking-tight text-ink; }
+  .card-sub { @apply text-[12.5px] text-ink-3; }
+  .label { @apply font-mono text-[10.5px] font-medium uppercase tracking-[0.12em] text-ink-3; }
+  .num { @apply font-medium tabular-nums tracking-tight; }
+  .display { @apply font-light tracking-[-0.03em]; }
+
+  .insight { @apply flex items-center gap-2 border-t border-line pt-3 text-[12.5px] text-ink-2; }
+  .input { @apply w-full border border-line bg-panel-2 px-3 py-2.5 text-sm text-ink outline-none transition-colors placeholder:text-ink-3 focus:border-ink/60; }
+  .table-row { @apply border-b border-line transition-colors hover:bg-white/[0.025]; }
+  .status-pill { @apply inline-flex items-center gap-1.5 border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider; }
 }
 
-/* Scanline shimmer on live indicators */
-@keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 rgba(12,163,12,.45); } 100% { box-shadow: 0 0 0 10px rgba(12,163,12,0); } }
-.live-dot { @apply inline-block h-2 w-2 rounded-full bg-good; animation: pulse-ring 1.6s infinite; }
+@keyframes ping2 { 0% { transform: scale(.6); opacity: .9; } 100% { transform: scale(2.6); opacity: 0; } }
+@keyframes rise { 0% { opacity: 0; transform: translateY(10px); } 100% { opacity: 1; transform: none; } }
+@keyframes dash { to { stroke-dashoffset: -24; } }
 
-.maplibregl-popup-content { border-radius: 16px !important; padding: 10px 12px !important; box-shadow: 0 8px 30px rgba(20,16,60,.18) !important; }
+/* Live indicator: a solid dot with an expanding ring. */
+.live-dot { @apply relative inline-block h-1.5 w-1.5 rounded-full bg-good; }
+.live-dot::after { content: ""; position: absolute; inset: 0; border-radius: 9999px; background: #22c55e; animation: ping2 2.2s cubic-bezier(0, 0, .2, 1) infinite; }
 
-/* Horizontal pill rails scroll without a visible scrollbar */
+/* Staggered entrance: set --i on children of .stagger. */
+.stagger > * { animation: rise .6s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--i, 0) * 70ms); }
+
+/* Dashed hairline used by the pipeline diagram. */
+.flow-line { stroke-dasharray: 4 8; animation: dash 1.2s linear infinite; }
+
+/* Map chrome on the dark basemap. */
+.maplibregl-popup-content { background: #141418 !important; color: #ededef !important; border: 1px solid #34343c; border-radius: 2px !important; padding: 8px 10px !important; box-shadow: 0 12px 30px rgba(0,0,0,.6) !important; }
+.maplibregl-popup-tip { border-top-color: #34343c !important; border-bottom-color: #34343c !important; }
+.maplibregl-ctrl-group { background: #141418 !important; border: 1px solid #34343c; border-radius: 2px !important; box-shadow: none !important; }
+.maplibregl-ctrl-group button { filter: invert(1); }
+.maplibregl-ctrl-attrib { background: rgba(8,8,10,.7) !important; color: #71717a !important; }
+.maplibregl-ctrl-attrib a { color: #a1a1aa !important; }
+
+/* Horizontal rails scroll without a visible scrollbar. */
 .no-scrollbar { scrollbar-width: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+}

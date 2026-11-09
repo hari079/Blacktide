@@ -26,7 +26,7 @@ export default function Models() {
             {g.model_value != null && g.baseline_value != null && (
               <div className="mt-4 grid grid-cols-2 gap-3">
                 <div className="rounded-2xl bg-brand-50 p-3"><div className="num text-xl">{fmt.num(g.model_value, 3)}</div><div className="label">model</div></div>
-                <div className="rounded-2xl bg-white p-3"><div className="num text-xl text-ink-2">{fmt.num(g.baseline_value, 3)}</div><div className="label">baseline</div></div>
+                <div className="rounded-2xl bg-panel-2 p-3"><div className="num text-xl text-ink-2">{fmt.num(g.baseline_value, 3)}</div><div className="label">baseline</div></div>
               </div>
             )}
             <div className={clsx("mt-3 flex items-start gap-1.5 text-xs", g.passed ? "text-good" : "text-critical")}>

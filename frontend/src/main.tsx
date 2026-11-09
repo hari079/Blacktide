@@ -7,7 +7,7 @@ import { AuthProvider, useAuth } from "./auth";
 import Layout from "./Layout";
 import Anomalies from "./pages/Anomalies";
 import Investigations from "./pages/Investigations";
-import Login from "./pages/Login";
+import Landing from "./pages/Landing";
 import Models from "./pages/Models";
 import Overview from "./pages/Overview";
 import Vessels from "./pages/Vessels";
@@ -30,7 +30,8 @@ createRoot(document.getElementById("root")!).render(
       <AuthProvider>
         <BrowserRouter>
           <Routes>
-            <Route path="/login" element={<Login />} />
+            <Route path="/login" element={<Landing />} />
+            <Route path="/welcome" element={<Landing />} />
             <Route element={<Protected><Layout /></Protected>}>
               <Route index element={<Overview />} />
               <Route path="map" element={<Suspense fallback={<Spinner />}><LiveMap /></Suspense>} />
