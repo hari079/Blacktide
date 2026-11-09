@@ -53,3 +53,16 @@ def test_focus_not_found_is_said_plainly() -> None:
 def test_no_warnings() -> None:
     out = plain_answer([c for c in CLAIMS if c["kind"] != "anomaly"], [], "6h")
     assert out["vessels"][0]["headline"].startswith("No warnings were raised for OTTOMANA in the last 6 hours.")
+
+
+def test_identity_change_reads_values_not_raw_evidence() -> None:
+    from investigation.plain import _anomaly_sentence
+    detail = {"field": "ship_type_code", "before": {"value": 74, "observed_at": "2026-11-01T10:00:00+00:00"},
+              "after": {"value": 70, "observed_at": "2026-11-01T12:00:00+00:00"}}
+    text = _anomaly_sentence("X", detail, "identity_change")
+    assert text == "Its broadcast ship type code changed from '74' to '70'."
+    assert "{" not in text and "observed_at" not in text
+    # older evidence stored bare values
+    assert "'OLD' to 'NEW'" in _anomaly_sentence("X", {"field": "name", "before": "OLD", "after": "NEW"}, "identity_change")
+    assert _anomaly_sentence("X", {"field": "imo", "before": {"value": None}}, "identity_change") == \
+        "Its broadcast IMO number changed."

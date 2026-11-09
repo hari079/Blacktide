@@ -90,8 +90,12 @@ def _anomaly_sentence(name: str, d: dict[str, Any], t: str) -> str:
         dur = f" for {_dur_min(d['duration_min'])}" if d.get("duration_min") else ""
         return f"It lingered in{area}{dur} without an obvious reason such as a port or anchorage."
     if t == "identity_change" and d.get("field"):
-        return (f"Its broadcast {str(d['field']).replace('_', ' ')} changed from '{d.get('before')}' to "
-                f"'{d.get('after')}'.")
+        fld = str(d["field"])
+        label = IDENTITY_FIELD_WORDS.get(fld, fld.replace("_", " "))
+        before, after = _identity_value(d.get("before")), _identity_value(d.get("after"))
+        if before is None or after is None:
+            return f"Its broadcast {label} changed."
+        return f"Its broadcast {label} changed from '{before}' to '{after}'."
     if t == "ml_anomaly":
         return "An AI model trained on normal ship traffic rated its recent movement as out of the ordinary."
     if t == "course_reversal":
@@ -101,6 +105,20 @@ def _anomaly_sentence(name: str, d: dict[str, Any], t: str) -> str:
     if t == "speed_implausible":
         return "It reported a speed that a ship of its kind cannot reach."
     return f"A {t.replace('_', ' ')} finding was recorded."
+
+
+IDENTITY_FIELD_WORDS = {"imo": "IMO number", "name": "name", "call_sign": "call sign",
+                        "ship_type_code": "ship type code"}
+
+
+def _identity_value(v: Any) -> str | None:
+    """Detector evidence stores {"value": ..., "observed_at": ...}; older rows hold the bare value."""
+    if isinstance(v, dict):
+        v = v.get("value")
+    if v is None:
+        return None
+    text = str(v).strip()
+    return text or None
 
 
 def _vessel_block(mmsi: int, claims: list[dict[str, Any]], shared: list[dict[str, Any]], focus: list[str],
