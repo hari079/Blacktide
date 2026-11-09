@@ -48,5 +48,8 @@ COPY config ./config
 COPY db/alembic ./db/alembic
 COPY alembic.ini ./
 
-RUN useradd --create-home --uid 10001 appuser && chown -R appuser:appuser /app
+# Volume mount points must exist and be owned by appuser, or Docker creates them owned by root.
+RUN useradd --create-home --uid 10001 appuser \
+    && mkdir -p /app/data/photo_cache /app/data/photos \
+    && chown -R appuser:appuser /app
 USER appuser

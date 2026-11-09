@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import sys
 import time
 from collections import Counter
@@ -75,6 +76,9 @@ class WorkerSettings(BaseSettings):
     log_level: str = Field(default="INFO", validation_alias=AliasChoices("LOG_LEVEL", "SHIP_LOG_LEVEL"))
     baseline_days: float = 7.0
     batch: int = 200
+    # Recompute a vessel's 24 h analytics at most this often. Skipped vessels wait for the next run.
+    vessel_min_interval_s: float = Field(default=300.0, validation_alias=AliasChoices(
+        "VESSEL_MIN_INTERVAL_S", "SHIP_VESSEL_MIN_INTERVAL_S"))
 
 
 class RunLog:
@@ -90,6 +94,33 @@ class RunLog:
             self.suppressed[f"{s.type}: {s.reason.split(':')[0]}"] += 1
 
 
+RENDEZVOUS_RADIUS_NM = 0.5
+RENDEZVOUS_MIN_BUCKETS = 3
+
+
+def rendezvous_candidates(points: list[dict[str, Any]]) -> list[dict[str, int]]:
+    """Vessel pairs within ``RENDEZVOUS_RADIUS_NM`` in at least ``RENDEZVOUS_MIN_BUCKETS`` time buckets."""
+    import numpy as np
+    from sklearn.neighbors import BallTree
+
+    by_bucket: dict[Any, list[dict[str, Any]]] = {}
+    for p in points:
+        by_bucket.setdefault(p["b"], []).append(p)
+    together: Counter[tuple[int, int]] = Counter()
+    radius = RENDEZVOUS_RADIUS_NM / 3440.065  # nautical miles -> radians on the Earth's surface
+    for rows in by_bucket.values():
+        if len(rows) < 2:
+            continue
+        coords = np.radians([[r["lat"], r["lon"]] for r in rows])
+        tree = BallTree(coords, metric="haversine")
+        for i, neighbours in enumerate(tree.query_radius(coords, r=radius)):
+            for j in neighbours:
+                a, b = rows[i]["mmsi"], rows[j]["mmsi"]
+                if a < b:
+                    together[(a, b)] += 1
+    return [{"a": a, "b": b, "buckets": n} for (a, b), n in together.items() if n >= RENDEZVOUS_MIN_BUCKETS]
+
+
 def boundary_distance_nm(regions: list[Region], lat: float, lon: float) -> float | None:
     """Distance (nm) from the point to the nearest edge of the subscription box that contains it."""
     best = None
@@ -103,7 +134,10 @@ def boundary_distance_nm(regions: list[Region], lat: float, lon: float) -> float
 
 
 class AnalyticsWorker:
-    def __init__(self, settings: WorkerSettings) -> None:
+    def __init__(self, settings: WorkerSettings, jobs: set[str] | None = None) -> None:
+        self.jobs = jobs
+        self._pending: dict[int, dict[str, Any]] = {}
+        self._last_done: dict[int, float] = {}
         self.s = settings
         self.regions = load_regions(settings.regions_file, allow_global=True) if settings.regions_file else []
         self.places = PlaceIndex([])
@@ -206,8 +240,16 @@ class AnalyticsWorker:
             SELECT vl.mmsi, vl.region, v.vessel_class, v.length_m, v.destination
             FROM vessel_latest vl LEFT JOIN vessels v USING (mmsi)
             WHERE vl.updated_at > %s ORDER BY vl.updated_at""", (since,))
-        vessels = await cur.fetchall()
+        for row in await cur.fetchall():
+            self._pending[row["mmsi"]] = row
         self.vessel_mark = now
+        mono = time.monotonic()
+        vessels = [v for m, v in self._pending.items()
+                   if mono - self._last_done.get(m, -math.inf) >= self.s.vessel_min_interval_s]
+        for v in vessels:
+            del self._pending[v["mmsi"]]
+            self._last_done[v["mmsi"]] = mono
+        log.suppressed["vessels: deferred (recomputed < interval ago)"] = len(self._pending)
         start = now - timedelta(hours=24)
         for i in range(0, len(vessels), self.s.batch):
             batch = vessels[i:i + self.s.batch]
@@ -311,19 +353,21 @@ class AnalyticsWorker:
 
     async def job_rendezvous(self, conn: Conn) -> RunLog:
         log = RunLog("rendezvous")
-        # Candidates: slow vessels within 0.5 nm in the same 10-minute bucket, last 3 h. One point per
-        # vessel per bucket keeps the self-join small in busy anchorages.
+        # Candidates: slow vessels within 0.5 nm in the same 10-minute bucket, in at least 3 buckets of
+        # the last 3 h. The database returns one point per vessel per bucket; the pairing uses a spatial
+        # index per bucket, so a busy anchorage costs n log n instead of n^2.
         cur = await conn.execute("""
-            WITH slow AS (
-                SELECT DISTINCT ON (mmsi, b) mmsi, b, geom
-                FROM (SELECT mmsi, time_bucket('10 minutes', event_time) AS b, event_time, geom
-                      FROM vessel_positions
-                      WHERE event_time > now() - interval '3 hours' AND sog_knots < 3 AND NOT suspect_jump) p
-                ORDER BY mmsi, b, event_time DESC)
-            SELECT a.mmsi AS a, b.mmsi AS b, count(DISTINCT a.b) AS buckets
-            FROM slow a JOIN slow b ON a.b = b.b AND a.mmsi < b.mmsi AND ST_DWithin(a.geom, b.geom, 926)
-            GROUP BY 1, 2 HAVING count(DISTINCT a.b) >= 3""")
-        pairs = await cur.fetchall()
+            SELECT DISTINCT ON (mmsi, b) mmsi, b, lat, lon
+            FROM (SELECT mmsi, time_bucket('10 minutes', event_time) AS b, event_time, lat, lon
+                  FROM vessel_positions
+                  WHERE event_time > now() - interval '3 hours' AND sog_knots < 3 AND NOT suspect_jump) p
+            ORDER BY mmsi, b, event_time DESC""")
+        points = await cur.fetchall()
+        # The detector suppresses meetings inside ports and anchorages; drop those points up front.
+        at_sea = [p for p in points if self.places.lookup(p["lat"], p["lon"]) is None]
+        log.suppressed["rendezvous: inside port or anchorage"] += len(points) - len(at_sea)
+        pairs = rendezvous_candidates(at_sea)
+        log.vessels = len(pairs)
         now = datetime.now(UTC)
         start = now - timedelta(hours=3)
         for p in pairs:
@@ -506,7 +550,8 @@ class AnalyticsWorker:
 
     async def run(self, once: bool = False, stop: asyncio.Event | None = None) -> dict[str, RunLog]:
         stop = stop or asyncio.Event()
-        due = dict.fromkeys((n for n, _, _ in self.schedule()), 0.0)
+        schedule = [j for j in self.schedule() if self.jobs is None or j[0] in self.jobs]
+        due = dict.fromkeys((n for n, _, _ in schedule), 0.0)
         results: dict[str, RunLog] = {}
         conn: Conn | None = None
         while not stop.is_set():
@@ -514,7 +559,7 @@ class AnalyticsWorker:
                 if conn is None or conn.closed:
                     conn = await self.conn()
                     await self.refresh_context(conn)
-                for name, every, fn in self.schedule():
+                for name, every, fn in schedule:
                     if time.monotonic() >= due[name]:
                         results[name] = await self.run_job(conn, name, fn)
                         due[name] = time.monotonic() + every
@@ -537,10 +582,12 @@ def main(argv: list[str] | None = None) -> None:
 
     ap = argparse.ArgumentParser(description="AquaTrace analytics worker")
     ap.add_argument("--once", action="store_true")
+    ap.add_argument("--jobs", help="comma-separated jobs to run (default: all), e.g. ml")
     args = ap.parse_args(argv)
     settings = WorkerSettings()
     configure_logging(settings.log_level, "json")
-    coro = AnalyticsWorker(settings).run(once=args.once)
+    jobs = {j.strip() for j in args.jobs.split(",")} if args.jobs else None
+    coro = AnalyticsWorker(settings, jobs).run(once=args.once)
     if sys.platform == "win32":
         asyncio.run(coro, loop_factory=lambda: asyncio.SelectorEventLoop())
     else:

@@ -60,9 +60,9 @@ best test FDE@30; ML predictions carry calibrated p50/p90 radii), `GET /models`,
 | `lanes_dma` | AUROC 0.751 (offset 0.805, wrong-way 0.696) | density 0.647 (offset 0.794, wrong-way 0.500) | **pass** | yes (Danish waters) |
 | `lanes_live` | AUROC 0.668 (offset 0.728, wrong-way 0.609), 9 h of Channel data | density 0.639 (offset 0.779, wrong-way 0.500) | **pass** | yes (English Channel) |
 | `similarity_hnsw` | next-window recall@10 0.122; synthetic rarity AUROC 0.917 | random recall@10 0.0005 | **pass** | yes |
-| `trajectory_transformer` | FDE@5/15/30/60 = 0.071 / 0.326 / 0.878 / 2.31 nm | Kalman 0.052 / 0.315 / 0.941 / 2.67 | ≥ 5 % better @30 and @60: **pass** (−6.7 %, −13.6 %) | yes (`auto`) |
-| `trajectory_lstm` | 0.077 / 0.328 / 0.911 / 2.41 nm | Kalman | −3.2 % @30: **fail** | no |
-| `trajectory_kalman` | 0.052 / 0.315 / 0.941 / 2.67 nm | dead reckoning 0.061 / 0.334 / 0.978 / 2.75 | −3.8 % @30: **fail** | no |
+| `trajectory_transformer` | FDE@5/15/30/60 = 0.058 / 0.290 / 0.799 / 2.12 nm | Kalman 0.052 / 0.313 / 0.933 / 2.65 | ≥ 5 % better @30 and @60: **pass** (−14.4 %, −19.9 %) | yes (`auto`) |
+| `trajectory_lstm` | 0.062 / 0.304 / 0.835 / 2.20 nm | Kalman | **pass** (−10.5 %, −17.0 %) | yes (`method=lstm`) |
+| `trajectory_kalman` | 0.052 / 0.313 / 0.933 / 2.65 nm | dead reckoning 0.061 / 0.331 / 0.968 / 2.73 | −3.6 % @30: **fail** | no |
 | `risk_fusion` | calibration risk p95 0.19, p99 0.44 | — | thresholds WARNING 0.40, CRITICAL 0.75 | yes |
 
 **Anomaly model vs rules, per synthetic scenario (recall):**
@@ -78,10 +78,16 @@ best test FDE@30; ML predictions carry calibrated p50/p90 radii), `GET /models`,
 The model and the rules are complementary, which is why both feed the risk fusion. Neither catches gentle
 heading drift. Loitering needs the 2-hour rule (Phase 6), not a 30-min window.
 
-**Prediction per class (FDE@30, Transformer vs dead reckoning):** passenger 1.92 vs 2.39 nm (ferries turning),
-cargo 0.60 vs 0.61, tanker 0.69 vs 0.69, fishing 0.59 vs 0.62. Most of the gain is on vessels that turn;
-straight-running ships are already near the dead-reckoning floor. Calibrated p90 radii: 0.17 / 0.90 / 2.41 /
-6.02 nm at 5/15/30/60 min. These are wide, and honestly so: the error distribution has a heavy tail from turns.
+**Prediction per class (FDE@30, Transformer vs dead reckoning):** passenger 1.59 vs 2.38 nm (ferries turning),
+cargo 0.59 vs 0.61, tanker 0.67 vs 0.68, fishing 0.55 vs 0.61. Most of the gain is on vessels that turn;
+straight-running ships are already near the dead-reckoning floor. Calibrated p90 radii: 0.16 / 0.82 / 2.23 /
+5.57 nm at 5/15/30/60 min. These are wide, and honestly so: the error distribution has a heavy tail from turns.
+
+**Trajectory retraining (2026-11-06).** Same three days, but one sample every 5 minutes instead of 15 (65k / 61k /
+53k train / calibration / test samples), up to 30 epochs with cosine learning-rate decay and early-stopping
+patience 5. The Transformer's calibration error was still falling when the first run stopped at 12 epochs. The
+LSTM took 5 min and the Transformer 29 min on a laptop CPU. The test set is three times larger than in the first
+run, so compare the two runs by their margin over Kalman on the same samples, not by raw error alone.
 
 ### What changed during evaluation (and why)
 
@@ -96,7 +102,7 @@ straight-running ships are already near the dead-reckoning floor. Calibrated p90
 ## Known limits
 
 * One day each for train/calibration/test, from one region (Denmark). Day-to-day and seasonal drift are not
-  measured yet.
+  measured yet. `models.train` accepts day ranges (`--train 2026-10-01:2026-10-21`); see docs/DATASETS.md.
 * Synthetic scenarios are simplified. AUPRC is computed against "normal" test windows that may contain real,
   unlabelled anomalies, so precision is a lower bound.
 * `lanes_live` was trained on 9 h of AISStream data and should be retrained as history accumulates

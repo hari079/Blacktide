@@ -124,9 +124,22 @@ services:
         condition: service_completed_successfully
 
   analytics-worker:
-    # Trajectory analytics, anomaly detectors and ML risk scoring.
+    # Trajectory analytics and anomaly detectors.
     <<: *app
-    command: python -m analytics.worker
+    command: python -m analytics.worker --jobs baselines,vessels,dark,pairs,rendezvous,fleet,zones
+    environment:
+      <<: *env
+    volumes:
+      - ./artifacts:/app/artifacts:ro
+      - ./data/reference:/app/data/reference:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  ml-worker:
+    # ML risk scoring with the promoted models, on its own CPU core.
+    <<: *app
+    command: python -m analytics.worker --jobs ml
     environment:
       <<: *env
     volumes:

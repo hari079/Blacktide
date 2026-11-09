@@ -43,7 +43,8 @@ The analytics worker reads TimescaleDB on a schedule and writes findings and ris
 | `producer` | `python -m ingest producer` | AISStream to `ais.raw` | None |
 | `writer` | `python -m ingest writer` | Validate, store, publish `ais.clean` | Kafka offsets |
 | `api` | `uvicorn services.api.main:app` | REST, WebSocket, auth | None |
-| `analytics-worker` | `python -m analytics.worker` | Detectors, baselines, risk | TimescaleDB |
+| `analytics-worker` | `python -m analytics.worker --jobs …` | Detectors, baselines, collision and rendezvous checks | TimescaleDB |
+| `ml-worker` | `python -m analytics.worker --jobs ml` | ML risk scoring on its own CPU core | TimescaleDB |
 | `enrich` | `python -m enrich` | Vessel photos and ports | Photo cache |
 | `spark` | `spark-submit …/job.py` | Sliding-window metrics | Checkpoint volume |
 | `kafka` | `apache/kafka:4.2.0` | Message log (KRaft, no ZooKeeper) | `kafka-data` |
