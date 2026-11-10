@@ -178,8 +178,58 @@ async def test_unknown_target_fails_cleanly(seeded: None, monkeypatch: pytest.Mo
 
     assert DSN
     monkeypatch.setenv("AGENT_SIGNING_SECRET", SECRET)
-    r = await run_investigation(DSN, str(uuid.uuid4()), "What happened to the ghost ship?", None, "24h")
+    # A named ship that does not exist fails clearly...
+    r = await run_investigation(DSN, str(uuid.uuid4()), "Did 999999999 go dark?", None, "24h")
     assert r["status"] == "failed" and "could not identify" in r["error"]
+    r = await run_investigation(DSN, str(uuid.uuid4()), "Investigate", [999999999], "24h")
+    assert r["status"] == "failed" and "could not identify" in r["error"]
+    # ...while a question that names no ship is answered for the whole fleet instead of failing.
+    r = await run_investigation(DSN, str(uuid.uuid4()), "What happened to the ghost ship?", None, "24h")
+    assert r["status"] == "validated" and r["report"]["mode"] == "fleet"
+
+
+@pytest.mark.asyncio
+async def test_fleet_question_is_planned_answered_and_verified(seeded: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    from investigation.agents import run_investigation
+    from investigation.validator import validate
+
+    assert DSN
+    monkeypatch.setenv("AGENT_SIGNING_SECRET", SECRET)
+    r = await run_investigation(DSN, str(uuid.uuid4()), "Which cargo ships had impossible position jumps?", None, "24h")
+    assert r["status"] == "validated", r.get("validation", {}).get("blocking") or r.get("error")
+    rep = r["report"]
+    assert rep["mode"] == "fleet" and rep["scope"]["classes"] == ["cargo"]
+    assert rep["scope"]["anomaly_types"] == ["position_jump"] and r["mmsi"] == []
+    by_type = {c["verify"]["type"]: c for c in rep["claims"]}
+    assert by_type["fleet_vessel_count"]["value"] == 1  # the one seeded cargo ship
+    assert by_type["fleet_anomaly_count"]["value"] == 1
+    listed = by_type["anomaly"]
+    assert listed["value"]["name"] == "NORTHERN TEST" and listed["verify"]["name"] == "NORTHERN TEST"
+    assert listed["explanation"].startswith("Rule/model: rule.position_jump.v1")
+    plain = rep["plain"]["fleet"]
+    assert plain["headline"] == ("1 cargo ship in all monitored regions was active in the last 24 hours. "
+                                 "1 impossible position jump was recorded, involving 1 ship.")
+    assert all(e["validation"] == "verified" for e in rep["evidence_table"])
+    names = [t.get("agent") for t in r["trace"] if t.get("agent")]
+    assert names[:2] == ["planner", "fleet"] and not any("rejected" in t for t in r["trace"])
+
+    # Region and time come from the question.
+    r = await run_investigation(DSN, str(uuid.uuid4()), "How busy was the English Channel in the last hour?", None, "24h")
+    assert r["status"] == "validated" and r["report"]["window"]["name"] == "1h"
+    total = r["report"]["claims"][0]
+    assert total["verify"]["regions"] == ["english_channel"] and total["value"] == 1
+
+    # Tampered fleet counts and names are caught; the live-data tolerance never hides a real difference.
+    claims = [Claim.from_dict(c) for c in rep["claims"]]
+    vcount = next(c for c in claims if c.verify["type"] == "fleet_vessel_count")
+    vcount.verify["expected"] = 4  # tolerance 2 covers 1..3 only
+    acount = next(c for c in claims if c.verify["type"] == "fleet_anomaly_count" and not c.verify.get("distinct_vessels"))
+    acount.verify["expected"] = 0
+    named = next(c for c in claims if c.kind == "anomaly")
+    named.verify["name"] = "SOMEONE ELSE"
+    async with await psycopg.AsyncConnection.connect(DSN, autocommit=True, row_factory=psycopg.rows.dict_row) as conn:
+        res = await validate(conn, claims)
+    assert {b["claim"] for b in res["blocking"]} == {vcount.id, acount.id, named.id}
 
 
 @pytest.mark.asyncio

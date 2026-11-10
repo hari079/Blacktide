@@ -4,6 +4,14 @@
 statement is a claim produced by a tool call on the database and re-checked by an independent validator**
 before release. Package: `investigation/`.
 
+Questions come in two kinds, and the orchestrator routes between them:
+
+* **Vessel questions** name one to five ships: an MMSI in the form or the question, `IMO 1234567`, a quoted
+  name, or a plain ship name. "Did WATCHDOG show signs of spoofing or go dark?"
+* **Fleet questions** are about an area, a type of ship, a topic, or nothing specific. "Which tankers went
+  dark near Hormuz today?", "How busy is the North Sea?", "Riskiest ferries near Singapore?",
+  "Port arrivals at Rotterdam in the last 6 hours", "What happened today?"
+
 ```http
 POST /api/v1/investigations?wait=true          (role analyst)
 {"question": "Did WATCHDOG show signs of spoofing or go dark?", "window": "24h"}
@@ -12,14 +20,23 @@ POST /api/v1/investigations?wait=true          (role analyst)
 ## Pipeline
 
 ```
-Orchestrator ──► Data Quality ─┐
-             ──► Analytics    ─┼─► Investigation (draft from claims) ─► Explainability ─► Validator ─► Reporting
-             ──► Route Intel. ─┘
+Vessel:  Orchestrator ──► Data Quality ─┐
+                      ──► Analytics    ─┼─► Investigation ─► Explainability ─► Validator ─► Reporting
+                      ──► Route Intel. ─┘
+Fleet:   Orchestrator ──► Planner ──► Fleet ──► Investigation ─► Explainability ─► Validator ─► Reporting
 ```
+
+Routing (`agents.route`): an MMSI, IMO or quoted name means a vessel question. Otherwise, a region, a ship
+type or plural wording ("which ships", "vessels", "top", "most") means a fleet question. Anything else is
+first tried as a ship name; if no single ship matches, it is answered as a fleet question and the close
+names are listed. A named MMSI or IMO that does not exist still fails, so a typo is never answered for the
+whole fleet.
 
 | Agent | Does | Tools / data |
 |:---|:---|:---|
-| Orchestrator | resolves the vessel(s) (MMSI, `IMO 1234567`, quoted or plain name via trigram match; refuses ambiguous names), freezes the window end, fans out, sequences | `vessels` |
+| Orchestrator | routes vessel vs fleet questions, resolves the vessel(s) (MMSI, `IMO 1234567`, quoted or plain name via trigram match), freezes the window end, fans out, sequences | `vessels` |
+| Planner | reads a fleet question into a scope with fixed word lists: regions (15, with aliases such as "Persian Gulf", "the Med"), ship types, warning types, topics (traffic, warnings, risk, ports), a named port, and a time window ("last hour", "today", "this week"). Its reading is shown in the answer | `config/regions.yaml`, `ports` |
+| Fleet | answers the scope: distinct vessels active (with breakdowns by type and region), warnings by type with the most severe listed, risk ratings as of the window end with the highest listed, port arrivals with the busiest ports | `vessel_positions`, `anomalies`, `risk_history`, `port_calls` |
 | Data Quality | identity, report counts, first/last fix, median interval, suspect jumps, **AquaTrace ingestion outages** in the window | `vessel_positions`, `vessels` |
 | Analytics / Prediction | distance, speeds, stops, reception gaps, anomalies (and confirmed absences), fused risk | `analytics.service`, `anomalies`, `risk_scores` |
 | Route Intelligence | port calls, declared destinations, lane deviation (promoted model), encounters | `port_calls`, `vessel_static_history`, lane model, `anomalies` |
@@ -53,6 +70,14 @@ The validator never trusts a claim's value. For each claim it runs its own query
 | risk | the score/level recorded at that `computed_at` (risk history) |
 | lane deviation | reload the model version and re-score the cited fix |
 | ingestion outages | recomputed from receive times |
+| fleet counts | re-counted with the validator's own SQL for the same regions, ship types, warning types, ports and frozen window; vessel and port names in listed rows are re-read |
+
+Fleet counts are frozen at the window end: positions received, findings detected and ratings computed after
+it are excluded, so a re-count gives the same number while live data keeps arriving. The one exception is a
+count that filters on a ship's current type, or places findings and ratings by a ship's current location:
+live static reports can change those for a few ships between counting and re-counting. Such counts may
+differ by up to 0.5% (rounded up), and a claimed zero must always match exactly. The validator derives this
+tolerance from the claim's filters and never reads it from the claim, and it records the re-counted value.
 
 Outcome per claim: `verified`, `mismatch` or `unsupported` (no executable check). **Any non-verified claim
 blocks the report.** `GET` then returns `report: null` with the blocking claims, and export answers 409. Tests
@@ -80,7 +105,12 @@ ingestion outages in the window. PDF: [docs/samples/investigation-watchdog.pdf](
 
 ## Limits
 
-* Questions are mapped to a fixed set of focuses by keywords; the report is always the full grounded dossier.
+* Questions are read with fixed word lists, not a language model, so unusual phrasings can be missed. The
+  answer always shows how the question was read, so a misreading is visible. An LLM planner that fills the same
+  scope is the natural next step: the tools and validation stay the same.
+* Fleet answers cover traffic, warnings, risk and port arrivals. Other questions (for example routes between
+  two ports or speed statistics) need a new tool and a matching validator check.
+* An overview of all regions over 24 hours takes 20 to 45 s, mostly counting warnings and risk ratings.
 * No LLM ran in this environment (Ollama not installed). The rejection path is tested with a stubbed LLM.
 * The legacy `/agents/*` endpoints from the earlier prototype are still mounted on the main app but are not
   grounded or validated. Prefer `/api/v1/investigations`.

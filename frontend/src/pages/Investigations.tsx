@@ -17,8 +17,10 @@ interface Report {
   plain?: Plain;
 }
 interface PlainPoint { group: "warnings" | "clean" | "context"; tone: "alert" | "ok" | "info"; label: string | null; text: string; claim_ids: string[] }
+interface PlainBlock { mmsi: number; name: string; headline: string; headline_claim_ids: string[]; points: PlainPoint[] }
 interface Plain {
-  vessels: { mmsi: number; name: string; headline: string; headline_claim_ids: string[]; points: PlainPoint[] }[];
+  vessels: PlainBlock[];
+  fleet?: PlainBlock;
   glossary: { term: string; meaning: string }[]; method: string;
 }
 
@@ -41,14 +43,14 @@ const TONE = {
 function PlainAnswer({ plain }: { plain: Plain }) {
   return (
     <div className="space-y-5">
-      {plain.vessels.map((v) => {
+      {[...(plain.fleet ? [plain.fleet] : []), ...plain.vessels].map((v) => {
         const groups = [
           { id: "warnings", title: "What was flagged", items: v.points.filter((p) => p.group === "warnings") },
           { id: "clean", title: "What looks normal", items: v.points.filter((p) => p.group === "clean") },
-          { id: "context", title: "Background", items: v.points.filter((p) => p.group === "context") },
+          { id: "context", title: plain.fleet === v ? "Context" : "Background", items: v.points.filter((p) => p.group === "context") },
         ].filter((g) => g.items.length);
         return (
-          <div key={v.mmsi}>
+          <div key={`${v.mmsi}-${v.name}`}>
             <p className="text-[17px] font-medium leading-relaxed text-ink">{v.headline}</p>
             {groups.map((g) => (
               <div key={g.id} className="mt-4">
@@ -59,7 +61,7 @@ function PlainAnswer({ plain }: { plain: Plain }) {
                     return (
                       <li key={i} className="flex gap-2.5 rounded-2xl bg-panel-2 px-3 py-2.5 text-[14px] leading-relaxed text-ink-2">
                         <T.icon size={16} className={clsx("mt-0.5 shrink-0", T.cls)} />
-                        <span>{p.label && <b className="font-semibold text-ink">{p.label}. </b>}{p.text}<Cites ids={p.claim_ids} /></span>
+                        <span>{p.label && <b className="font-semibold text-ink">{p.label}. </b>}{p.text}{p.claim_ids.length > 0 && <Cites ids={p.claim_ids} />}</span>
                       </li>
                     );
                   })}
@@ -181,6 +183,14 @@ function ReportView({ inv }: { inv: Inv }) {
   );
 }
 
+const EXAMPLES = [
+  "How busy is the North Sea?",
+  "What are the riskiest tankers in the Mediterranean?",
+  "Any ship-to-ship transfers this week?",
+  "Port arrivals at Rotterdam in the last 6 hours",
+  "Did WATCHDOG show signs of spoofing?",
+];
+
 export default function Investigations() {
   const { id } = useParams();
   const nav = useNavigate();
@@ -194,21 +204,34 @@ export default function Investigations() {
     queryFn: () => api<Envelope<Inv>>(`/investigations/${id}`),
     refetchInterval: (q) => (q.state.data?.data.status === "running" ? 1500 : false),
   });
+  // Accept "MMSI 477995436", "477995436, 235070805" and the like: take the digit runs, which must be 9-digit MMSIs.
+  const mmsiTokens = mmsi.match(/\d+/g) ?? [];
+  const badMmsi = mmsiTokens.filter((t) => t.length !== 9);
+  const mmsiError = mmsi.trim() && !mmsiTokens.length ? "Enter MMSI numbers (9 digits), e.g. 477995436"
+    : badMmsi.length ? `An MMSI has 9 digits: ${badMmsi.join(", ")} does not`
+    : mmsiTokens.length > 5 ? "At most 5 vessels per investigation" : null;
   const create = useMutation({
     mutationFn: () => api<Envelope<Inv>>("/investigations", { method: "POST", query: { wait: true }, body: JSON.stringify({
-      question: question || undefined, mmsi: mmsi ? mmsi.split(/[ ,]+/).filter(Boolean).map(Number) : undefined, window }) }),
+      question: question.trim() || undefined, mmsi: mmsiTokens.length ? mmsiTokens.map(Number) : undefined, window }) }),
     onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["investigations"] }); nav(`/investigations/${r.data.id}`); },
   });
   return (
     <div className="grid gap-5 lg:grid-cols-12">
       <div className="space-y-5 lg:col-span-4">
         <Card>
-          <CardHeader title="New Investigation" sub="Grounded answers only: no claim is released unless the validator re-verifies it" right={<FileSearch className="text-brand-500" size={20} />} />
+          <CardHeader title="New Investigation" sub="Ask about a ship, an area, a type of ship or a topic. Every fact is re-checked before release." right={<FileSearch className="text-brand-500" size={20} />} />
           <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
-            <textarea className="input min-h-24" placeholder="e.g. Did WATCHDOG show signs of spoofing or go dark?" value={question} onChange={(e) => setQuestion(e.target.value)} />
-            <input className="input" placeholder="MMSI(s), optional — comma separated" value={mmsi} onChange={(e) => setMmsi(e.target.value)} />
+            <textarea className="input min-h-24" placeholder="e.g. Which tankers went dark near Hormuz today?" value={question} onChange={(e) => setQuestion(e.target.value)} />
+            <div className="flex flex-wrap gap-1.5">
+              {EXAMPLES.map((ex) => (
+                <button key={ex} type="button" className="chip normal-case tracking-normal" onClick={() => setQuestion(ex)}>{ex}</button>
+              ))}
+            </div>
+            <input className="input" placeholder="MMSI(s), optional — comma separated" value={mmsi} onChange={(e) => setMmsi(e.target.value)}
+              aria-invalid={!!mmsiError} />
+            {mmsiError && <p className="text-[12px] text-warning">{mmsiError}</p>}
             <Segmented value={window} onChange={setWindow} options={[{ value: "6h", label: "6 h" }, { value: "24h", label: "24 h" }, { value: "7d", label: "7 days" }]} />
-            <button className="btn-primary w-full" disabled={create.isPending || (!question && !mmsi)}>
+            <button className="btn-primary w-full" disabled={create.isPending || (!question.trim() && !mmsiTokens.length) || !!mmsiError}>
               {create.isPending ? <><Loader2 size={15} className="animate-spin" />Agents investigating…</> : "Run investigation"}
             </button>
             {create.error && <ErrorBox error={create.error} />}

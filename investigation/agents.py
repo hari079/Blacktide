@@ -1,7 +1,12 @@
-"""The investigation pipeline: eight agents talking only through signed messages on an EventBus.
+"""The investigation pipeline: ten agents talking only through signed messages on an EventBus.
 
+Vessel questions (an MMSI, IMO or ship name):
 Orchestrator -> Data Quality, Analytics/Prediction, Route Intelligence (in parallel)
              -> Investigation (draft report from claims) -> Explainability -> Validator -> Reporting
+
+Fleet questions (an area, a type of ship, a topic, or anything without a named vessel):
+Orchestrator -> Planner (reads the question into a scope) -> Fleet (traffic, warnings, risk, ports)
+             -> Investigation -> Explainability -> Validator -> Reporting
 
 The bus is the in-process ``EventBus`` (``services/realtime/bus.py``); topics are
 ``agent.<name>``. Replacing it with Kafka/Redis means implementing ``publish``/``subscribe``.
@@ -24,7 +29,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from analytics.places import PlaceIndex
-from investigation import tools
+from investigation import fleet, tools
 from investigation.claims import Claim, ClaimBook, ungrounded_numbers
 from investigation.plain import plain_answer
 from investigation.security import (
@@ -42,7 +47,7 @@ from investigation.security import (
 from investigation.validator import validate
 from services.realtime.bus import InProcessEventBus, Subscription
 
-SPANS = {"6h": 21600, "24h": 86400, "7d": 7 * 86400}
+SPANS = {"1h": 3600, "6h": 21600, "24h": 86400, "7d": 7 * 86400}
 FOCUS_WORDS = {
     "ais_gap": ("dark", "gap", "silent", "switched off", "transponder", "disappear"),
     "rendezvous": ("meet", "rendezvous", "transfer", "ship-to-ship", "sts", "alongside"),
@@ -183,14 +188,30 @@ async def route_agent(env: Envelope, rt: Runtime) -> dict[str, Any]:
                                               datetime.fromisoformat(p["end"]))
 
 
+async def planner_agent(env: Envelope, rt: Runtime) -> dict[str, Any]:
+    """Read a fleet question into a scope: regions, ship types, warning types, topics and time window."""
+    p = env.payload
+    rt.quotas["planner"].take()
+    async with await rt.conn() as c:
+        return (await fleet.plan(c, p.get("question"), p["window"])).to_dict()
+
+
+async def fleet_agent(env: Envelope, rt: Runtime) -> dict[str, Any]:
+    p = env.payload
+    rt.quotas["fleet"].take(len(p["scope"]["intents"]) * 3)
+    async with await rt.conn() as c:
+        return await fleet.assess(c, p["scope"], datetime.fromisoformat(p["start"]), datetime.fromisoformat(p["end"]))
+
+
 def focus_of(question: str | None) -> list[str]:
     q = (question or "").lower()
     return [k for k, words in FOCUS_WORDS.items() if any(w in q for w in words)]
 
 
-SECTION_ORDER = ["identity", "data_quality", "movement", "route", "anomalies", "risk"]
-SECTION_TITLE = {"identity": "Identity", "data_quality": "Data quality and coverage", "movement": "Movement",
-                 "route": "Route intelligence", "anomalies": "Anomalies", "risk": "Risk", "answer": "Answer"}
+SECTION_ORDER = ["identity", "data_quality", "traffic", "movement", "route", "anomalies", "risk", "ports"]
+SECTION_TITLE = {"identity": "Identity", "data_quality": "Data quality and coverage", "traffic": "Traffic",
+                 "movement": "Movement", "route": "Route intelligence", "anomalies": "Anomalies", "risk": "Risk",
+                 "ports": "Port activity", "answer": "Answer"}
 FOCUS_KINDS = {"ais_gap": ("ais gap", "gap", "reception gaps", "outage"), "rendezvous": ("rendezvous", "encounter"),
                "speed": ("speed",), "port_call": ("port call", "stops"), "risk": ("risk",),
                "identity": ("name", "imo", "identity", "destination"),
@@ -209,7 +230,10 @@ async def investigation_agent(env: Envelope, rt: Runtime) -> dict[str, Any]:
                 book.add(d["kind"], d["text"], d["value"], d["verify"], d["source"], d["section"],
                          d.get("evidence_ids"))
     focus = focus_of(p.get("question"))
-    answer_ids = [c.id for c in book.claims if any(w in c.text.lower() for f in focus for w in FOCUS_KINDS[f])]
+    if p.get("mode") == "fleet":  # every fleet claim was chosen for the question
+        answer_ids = [c.id for c in book.claims]
+    else:
+        answer_ids = [c.id for c in book.claims if any(w in c.text.lower() for f in focus for w in FOCUS_KINDS[f])]
     template = " ".join(f"{c.text} [{c.id}]" for c in book.claims if c.id in answer_ids[:8]) or \
         "No claim matches the question's focus; see the sections below."
     narrative, narrative_source = template, "template (claim sentences verbatim)"
@@ -277,19 +301,55 @@ async def reporting_agent(env: Envelope, rt: Runtime) -> dict[str, Any]:
     return {"title": p["title"], "question": p.get("question"), "window": p["window"],
             "answer": {"focus": p["focus"], "claim_ids": p["answer_claim_ids"], "narrative": p["narrative"],
                        "narrative_source": p["narrative_source"]},
-            "plain": plain_answer(p["claims"], p["focus"], p["window"]["name"]),
+            "plain": fleet.fleet_plain(p["claims"], p["scope"], p["window"]["name"]) if p.get("mode") == "fleet"
+            else plain_answer(p["claims"], p["focus"], p["window"]["name"]),
+            "mode": p.get("mode", "vessel"), "scope": p.get("scope"),
             "sections": sections, "claims": p["claims"], "evidence_table": evidence,
             "validation_status": p["validation"]["status"], "validation_counts": p["validation"]["counts"]}
 
 
 AGENTS: dict[str, Handler] = {
-    "data_quality": data_quality_agent, "analytics": analytics_agent, "route_intelligence": route_agent,
+    "planner": planner_agent, "fleet": fleet_agent, "data_quality": data_quality_agent, "analytics": analytics_agent, "route_intelligence": route_agent,
     "investigation": investigation_agent, "explainability": explainability_agent, "validator": validator_agent,
     "reporting": reporting_agent,
 }
 
 
 # -- orchestrator -----------------------------------------------------------------------------
+def route(question: str | None, mmsi: list[int] | None) -> str:
+    """'vessel' when the request names ships (MMSIs, an IMO, a quoted name) or has no area, ship-type
+    or plural wording, in which case the question is tried as a ship name first and falls back to a
+    fleet answer when no ship matches; 'fleet' for questions about an area or a group of ships."""
+    q = question or ""
+    if mmsi or tools.MMSI_RE.search(q) or tools.IMO_RE.search(q) or tools.QUOTED_RE.search(q):
+        return "vessel"
+    return "fleet" if fleet.is_fleet_question(q) else "vessel"
+
+
+async def _fleet_investigation(rt: Runtime, question: str | None, window: str, end: datetime,
+                               near_names: list[str] | None = None) -> dict[str, Any]:
+    scope = await rt.request("planner", "plan", {"question": question, "window": window})
+    if near_names:
+        scope["reading"].append("No ship matched the question by name; if you meant one, put its name in quotes "
+                                "or give its MMSI. Close names: " + ", ".join(near_names) + ".")
+    start = end - timedelta(seconds=SPANS[scope["window"]])
+    found = await rt.request("fleet", "assess", {"scope": scope, "start": start.isoformat(), "end": end.isoformat()})
+    parts = [{"vessel": None, "parts": [found], "facts": found["facts"]}]
+    draft = await rt.request("investigation", "draft", {"question": question, "vessels": parts, "mode": "fleet"})
+    explained = await rt.request("explainability", "explain",
+                                 {"claims": draft["claims"], "facts": [p["facts"] for p in parts]})
+    validation = await rt.request("validator", "validate", {"claims": explained["claims"]})
+    desc = fleet.scope_desc(scope)
+    report = await rt.request("reporting", "render", {
+        "title": f"Fleet question: {desc[0].upper()}{desc[1:]}", "question": question,
+        "window": {"name": scope["window"], "start": start.isoformat(), "end": end.isoformat()},
+        "claims": explained["claims"], "validation": validation, "focus": draft["focus"],
+        "answer_claim_ids": draft["answer_claim_ids"], "narrative": draft["narrative"],
+        "narrative_source": draft["narrative_source"], "mode": "fleet", "scope": scope})
+    report["resolution"] = {"method": "fleet question: " + " ".join(scope["reading"]), "vessels": []}
+    return {"status": validation["status"], "report": report, "validation": validation, "trace": rt.trace, "mmsi": []}
+
+
 async def run_investigation(dsn: str, investigation_id: str, question: str | None, mmsi: list[int] | None,
                             window: str = "24h", end: datetime | None = None) -> dict[str, Any]:
     rt = Runtime(dsn, investigation_id)
@@ -300,11 +360,19 @@ async def run_investigation(dsn: str, investigation_id: str, question: str | Non
         async with await rt.conn() as c:
             rt.quotas["orchestrator"].take()
             end = end or (await (await c.execute("SELECT date_trunc('second', now()) AS n")).fetchone() or {})["n"]
-            target = await tools.resolve_vessels(c, question, mmsi)
-        if not target["vessels"]:
-            return {"status": "failed", "error": "could not identify the vessel(s): give an MMSI or IMO"
-                    + (f"; candidates: {target['ambiguous']}" if target["ambiguous"] else ""), "trace": rt.trace}
+            target = {"vessels": [], "method": None, "ambiguous": []}
+            if route(question, mmsi) == "vessel":
+                target = await tools.resolve_vessels(c, question, mmsi)
         assert end is not None
+        if not target["vessels"]:
+            q = question or ""
+            named = bool(mmsi or tools.MMSI_RE.search(q) or tools.IMO_RE.search(q) or tools.QUOTED_RE.search(q))
+            if named:
+                return {"status": "failed", "error": "could not identify the vessel(s): give an MMSI or IMO"
+                        + (f"; candidates: {target['ambiguous']}" if target["ambiguous"] else ""), "trace": rt.trace}
+            # No ship was named clearly: answer for the whole fleet, and say which ship names came close.
+            near = [f"{n} (MMSI {m})" for m, n in target["ambiguous"][:5]]
+            return await _fleet_investigation(rt, question, window, end, near)
         start = end - timedelta(seconds=SPANS[window])
         vessels = []
         for v in target["vessels"]:

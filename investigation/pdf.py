@@ -39,12 +39,13 @@ def render_pdf(inv: dict[str, Any]) -> bytes:
     para("Answer", 12, "B", 7)
     plain = rep.get("plain")
     if plain:
-        for v in plain["vessels"]:
+        for v in ([plain["fleet"]] if plain.get("fleet") else []) + plain["vessels"]:
             para(v["headline"], 11, "B", 6)
             for p in v["points"]:
                 label = f"{p['label']}. " if p.get("label") else ""
-                para(f"- {label}{p['text']} [{', '.join(p['claim_ids'][:3])}"
-                     f"{' +' + str(len(p['claim_ids']) - 3) if len(p['claim_ids']) > 3 else ''}]", 9.5)
+                ids = p["claim_ids"]
+                cites = f" [{', '.join(ids[:3])}{' +' + str(len(ids) - 3) if len(ids) > 3 else ''}]" if ids else ""
+                para(f"- {label}{p['text']}{cites}", 9.5)
         if plain["glossary"]:
             pdf.ln(1)
             para("What the terms mean", 10, "B", 6)

@@ -98,6 +98,8 @@ async def verify_claim(conn: Conn, c: Claim, cache: dict[Any, Any]) -> dict[str,
         found = dict(r) if r else None
         ok = r is not None and r["mmsi"] == spec["mmsi"] and r["type"] == spec["anomaly_type"] and \
             r["severity"] == spec["severity"]
+        if ok and "name" in spec:
+            ok, found = await _name_ok(conn, spec, found)
     elif t == "anomaly_count":
         types = spec.get("anomaly_types") or [spec["anomaly_type"]]
         r = await _one(conn, """SELECT count(*) AS n FROM anomalies WHERE mmsi = %s AND type = ANY(%s)
@@ -113,6 +115,8 @@ async def verify_claim(conn: Conn, c: Claim, cache: dict[Any, Any]) -> dict[str,
                            (spec["mmsi"], _t(spec["computed_at"])))
         found = None if r is None else {"score": round(float(r["risk_score"]), 4), "level": r["level"]}
         ok = found is not None and _close(found["score"], spec["score"], 1e-4) and found["level"] == spec["level"]
+        if ok and "name" in spec:
+            ok, found = await _name_ok(conn, spec, found)
     elif t == "risk_absent":
         r = await _one(conn, "SELECT 1 AS x FROM risk_scores WHERE mmsi = %s", (spec["mmsi"],))
         found, ok = r is not None, r is None
@@ -121,6 +125,11 @@ async def verify_claim(conn: Conn, c: Claim, cache: dict[Any, Any]) -> dict[str,
         found = None if r is None else {"mmsi": r["mmsi"], "port_id": r["port_id"], "arrival": r["arrival"].isoformat()}
         ok = r is not None and r["mmsi"] == spec["mmsi"] and r["port_id"] == spec["port_id"] and \
             r["arrival"] == _t(spec["arrival"])
+        if ok and "port_name" in spec:
+            p = await _one(conn, "SELECT name FROM ports WHERE id = %s", (spec["port_id"],))
+            ok = p is not None and p["name"] == spec["port_name"]
+        if ok and "name" in spec:
+            ok, found = await _name_ok(conn, spec, found)
     elif t == "static_report":
         r = await _one(conn, """SELECT destination FROM vessel_static_history WHERE mmsi = %s AND observed_at = %s
                                 AND msg_type = 'ShipStaticData'""", (spec["mmsi"], _t(spec["observed_at"])))
@@ -155,10 +164,127 @@ async def verify_claim(conn: Conn, c: Claim, cache: dict[Any, Any]) -> dict[str,
             ok = fx is not None and _close(round(dev, 3), spec["deviation_km"], 1e-3)
         except (OSError, KeyError) as exc:
             found = f"model unavailable: {exc}"
+    elif t in FLEET_CHECKS:
+        found = await FLEET_CHECKS[t](conn, spec)
+        from investigation.fleet import (
+            live_tolerance,  # derived from the claim's filters, never read from it
+        )
+
+        tol = live_tolerance(spec)
+        ok = isinstance(found, int) and abs(found - spec["expected"]) <= tol
+        if ok and found != spec["expected"]:  # within the live-data tolerance: say so
+            found = {"count": found, "drift": found - spec["expected"], "tolerance": tol}
     else:
         return {"claim": c.id, "status": "unsupported", "reason": f"no executable verification for type {t!r}"}
     return {"claim": c.id, "status": "verified" if ok else "mismatch", "check": t, "expected": c.value,
             "found": found}
+
+
+# -- fleet-wide counts ---------------------------------------------------------------------------
+# Written independently of investigation.fleet: same definitions, own SQL. Every count is frozen at
+# the claim's end (rows received / detected / computed later are excluded), so it is reproducible.
+async def _name_ok(conn: Conn, spec: dict[str, Any], found: Any) -> tuple[bool, Any]:
+    r = await _one(conn, "SELECT name FROM vessels WHERE mmsi = %s", (spec["mmsi"],))
+    name = r["name"] if r else None
+    return name == spec["name"], {"record": found, "vessel_name": name}
+
+
+def _envelopes(regions: list[str], col: str) -> tuple[str, list[Any]]:
+    from investigation.fleet import (
+        region_table,  # region boxes come from config, not from the claim
+    )
+
+    clauses, params = [], []
+    for rid in regions:
+        for (lat0, lon0), (lat1, lon1) in region_table().get(rid, {}).get("boxes", []):
+            clauses.append(f"ST_Intersects({col}, ST_MakeEnvelope(%s, %s, %s, %s, 4326))")
+            params += [lon0, lat0, lon1, lat1]
+    return ("(" + " OR ".join(clauses) + ")" if clauses else "FALSE"), params
+
+
+async def _fleet_vessels(conn: Conn, spec: dict[str, Any]) -> int:
+    end = _t(spec["end"])
+    sql = ["SELECT count(DISTINCT p.mmsi) AS n FROM vessel_positions p",
+           "WHERE p.event_time >= %s AND p.event_time < %s AND p.received_at < %s"]
+    params: list[Any] = [_t(spec["start"]), end, end]
+    if spec.get("regions"):
+        sql.append("AND p.region = ANY(%s)")
+        params.append(spec["regions"])
+    if spec.get("classes"):
+        sql.append("AND p.mmsi IN (SELECT mmsi FROM vessels WHERE vessel_class = ANY(%s))")
+        params.append(spec["classes"])
+    r = await _one(conn, " ".join(sql), params)
+    return int(r["n"]) if r else -1
+
+
+async def _fleet_anomalies(conn: Conn, spec: dict[str, Any]) -> int:
+    end = _t(spec["end"])
+    what = "count(DISTINCT x.mmsi)" if spec.get("distinct_vessels") else "count(*)"
+    sql = [f"SELECT {what} AS n FROM anomalies x",
+           "WHERE x.window_end >= %s AND x.window_start < %s AND x.detected_at < %s"]
+    params: list[Any] = [_t(spec["start"]), end, end]
+    if spec.get("anomaly_types"):
+        sql.append("AND x.type = ANY(%s)")
+        params.append(spec["anomaly_types"])
+    if spec.get("classes"):
+        sql.append("AND x.mmsi IN (SELECT mmsi FROM vessels WHERE vessel_class = ANY(%s))")
+        params.append(spec["classes"])
+    if spec.get("regions"):
+        box, bp = _envelopes(spec["regions"], "x.geom")
+        sql.append(f"AND ((x.geom IS NOT NULL AND {box}) OR (x.geom IS NULL AND x.mmsi IN "
+                   "(SELECT mmsi FROM vessel_latest WHERE region = ANY(%s))))")
+        params += [*bp, spec["regions"]]
+    r = await _one(conn, " ".join(sql), params)
+    return int(r["n"]) if r else -1
+
+
+async def _fleet_risk(conn: Conn, spec: dict[str, Any]) -> int:
+    from investigation.fleet import RISK_LOOKBACK
+
+    end = _t(spec["end"])
+    sql = [f"""SELECT count(*) AS n FROM (
+                SELECT DISTINCT ON (mmsi) mmsi, level FROM risk_history
+                WHERE computed_at <= %s AND computed_at > %s - interval '{RISK_LOOKBACK}'
+                ORDER BY mmsi, computed_at DESC) r WHERE TRUE"""]
+    params: list[Any] = [end, end]
+    if spec.get("level"):
+        sql.append("AND r.level = %s")
+        params.append(spec["level"])
+    if spec.get("regions"):
+        sql.append("AND r.mmsi IN (SELECT mmsi FROM vessel_latest WHERE region = ANY(%s))")
+        params.append(spec["regions"])
+    if spec.get("classes"):
+        sql.append("AND r.mmsi IN (SELECT mmsi FROM vessels WHERE vessel_class = ANY(%s))")
+        params.append(spec["classes"])
+    r = await _one(conn, " ".join(sql), params)
+    return int(r["n"]) if r else -1
+
+
+async def _fleet_port_calls(conn: Conn, spec: dict[str, Any]) -> int | dict[str, Any]:
+    sql = ["SELECT count(*) AS n FROM port_calls c JOIN ports p ON p.id = c.port_id",
+           "WHERE c.arrival >= %s AND c.arrival < %s"]
+    params: list[Any] = [_t(spec["start"]), _t(spec["end"])]
+    if spec.get("port_ids"):
+        sql.append("AND c.port_id = ANY(%s)")
+        params.append(spec["port_ids"])
+    if spec.get("classes"):
+        sql.append("AND c.mmsi IN (SELECT mmsi FROM vessels WHERE vessel_class = ANY(%s))")
+        params.append(spec["classes"])
+    if spec.get("regions"):
+        box, bp = _envelopes(spec["regions"], "p.center")
+        sql.append(f"AND {box}")
+        params += bp
+    r = await _one(conn, " ".join(sql), params)
+    n = int(r["n"]) if r else -1
+    if spec.get("port_name"):  # the port named in the sentence must be the counted port
+        p = await _one(conn, "SELECT name FROM ports WHERE id = %s", (spec["port_ids"][0],))
+        if not p or p["name"] != spec["port_name"]:
+            return {"count": n, "port_name": p["name"] if p else None}
+    return n
+
+
+FLEET_CHECKS = {"fleet_vessel_count": _fleet_vessels, "fleet_anomaly_count": _fleet_anomalies,
+                "fleet_risk_count": _fleet_risk, "fleet_port_call_count": _fleet_port_calls}
 
 
 async def validate(conn: Conn, claims: list[Claim]) -> dict[str, Any]:

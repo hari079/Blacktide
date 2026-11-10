@@ -20,9 +20,22 @@ export const tokenStore = {
   },
 };
 
+/** Readable text for an API error body: a string detail, or FastAPI's [{loc, msg}] list. */
+function describe(code: string, detail: unknown): string {
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    const parts = detail.map((d: { loc?: unknown[]; msg?: string }) => {
+      const where = (d.loc ?? []).filter((x) => x !== "body").join(".");
+      return where ? `${where}: ${d.msg ?? "invalid"}` : d.msg ?? "invalid";
+    });
+    if (parts.length) return parts.join("; ");
+  }
+  return code;
+}
+
 export class ApiError extends Error {
   constructor(public status: number, public code: string, public detail: unknown) {
-    super(typeof detail === "string" ? detail : code);
+    super(describe(code, detail));
   }
 }
 

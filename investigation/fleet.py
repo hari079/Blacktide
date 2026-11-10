@@ -1,0 +1,527 @@
+"""Fleet-wide questions: a planner that reads the question, and grounded tools that answer it.
+
+The vessel pipeline answers questions about one to five named ships. Everything else ("which
+tankers went dark near Hormuz?", "how busy is the North Sea?", "riskiest ships right now?")
+comes here. The planner turns the question into a ``Scope`` (regions, vessel classes, anomaly
+types, time window and intents) with fixed word lists, so its choices are explainable. Each tool
+then returns claim drafts whose ``verify`` specs the validator re-runs with its own SQL.
+
+Counts are frozen at the investigation's ``end``: rows received, detected or computed after it
+are excluded, so a re-count a few seconds later gives the same number while data keeps arriving.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import asdict, dataclass, field
+from datetime import datetime
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+from ingest.regions import load_regions
+from investigation.tools import Conn, Draft, draft, evidence_detail, fmt_t, rows
+
+ROOT = Path(__file__).resolve().parents[1]
+SEVERITY_RANK = {"critical": 5, "high": 4, "medium": 3, "low": 2, "info": 1}
+RISK_LOOKBACK = "2 days"  # a vessel's rating counts if it was computed in the 2 days before the end
+
+# -- vocabulary ---------------------------------------------------------------------------------
+REGION_ALIASES: dict[str, tuple[str, ...]] = {
+    "english_channel": ("english channel", "the channel", "dover", "la manche", "solent"),
+    "danish_straits": ("danish strait", "danish waters", "denmark", "kattegat", "skagerrak", "oresund", "øresund"),
+    "north_sea": ("north sea", "rotterdam", "german bight"),
+    "baltic_sea": ("baltic", "gulf of finland", "gulf of bothnia"),
+    "mediterranean": ("mediterranean", "the med", "med sea", "gibraltar", "aegean", "adriatic"),
+    "suez_red_sea": ("red sea", "suez", "bab el mandeb", "bab-el-mandeb", "gulf of aden"),
+    "hormuz": ("hormuz", "persian gulf", "arabian gulf", "gulf of oman"),
+    "india_west_coast": ("india", "mumbai", "arabian sea"),
+    "singapore_malacca": ("singapore", "malacca", "strait of malacca"),
+    "south_china_sea": ("south china sea", "hong kong", "taiwan strait"),
+    "japan_korea": ("japan", "korea", "sea of japan", "tsushima"),
+    "australia_east": ("australia", "sydney", "brisbane", "coral sea"),
+    "us_east_coast": ("us east coast", "east coast", "new york", "chesapeake"),
+    "us_gulf": ("gulf of mexico", "us gulf", "houston", "new orleans"),
+    "us_west_coast": ("us west coast", "west coast", "los angeles", "san francisco", "seattle"),
+}
+CLASS_WORDS: dict[str, tuple[str, ...]] = {
+    "tanker": ("tanker", "oil ship", "lng carrier", "chemical carrier"),
+    "cargo": ("cargo", "container", "bulk carrier", "bulker", "freighter", "merchant"),
+    "passenger": ("passenger", "ferry", "ferries", "cruise"),
+    "fishing": ("fishing", "trawler"),
+    "tug": ("tug", "towing"),
+    "pleasure": ("yacht", "pleasure", "leisure", "sailboat", "sailing boat"),
+    "military": ("military", "naval", "navy", "warship"),
+    "sar": ("search and rescue", "rescue"),
+}
+TYPE_WORDS: dict[str, tuple[str, ...]] = {
+    "ais_gap": ("dark", "gap", "silent", "switched off", "turned off", "transponder", "disappear", "vanish"),
+    "position_jump": ("spoof", "jump", "teleport", "fake position", "false position", "manipulat"),
+    "identity_change": ("spoof", "identity", "name change", "renamed", "changed name", "flag change"),
+    "imo_conflict": ("imo conflict", "duplicate imo", "identity"),
+    "mmsi_collision": ("mmsi collision", "duplicate mmsi", "shared mmsi"),
+    "rendezvous": ("meet", "rendezvous", "transfer", "ship-to-ship", "ship to ship", "sts", "alongside"),
+    "collision_risk": ("collision", "collide", "near miss", "near-miss", "close call", "cpa"),
+    "loitering": ("loiter", "linger", "circling", "hanging around", "idle"),
+    "zigzag": ("zigzag", "zig-zag", "erratic"),
+    "course_reversal": ("u-turn", "turn back", "turned back", "reversal", "reversed"),
+    "speed_implausible": ("impossible speed", "implausible speed"),
+    "speed_unusual_for_class": ("speeding", "too fast", "unusual speed"),
+    "sudden_speed_change": ("sudden speed", "speed change", "accelerat", "decelerat"),
+    "destination_inconsistency": ("destination",),
+    "ml_anomaly": ("ai model", "machine learning", "model flagged"),
+}
+INTENT_WORDS: dict[str, tuple[str, ...]] = {
+    "risk": ("risk", "riskiest", "dangerous", "suspicious", "threat", "concern", "watch list", "watchlist"),
+    "ports": ("port", "harbour", "harbor", "berth", "arriv", "called at", "calls at", "docked", "moored"),
+    "anomalies": ("anomal", "alert", "warning", "incident", "flagged", "unusual", "odd behaviour", "odd behavior"),
+    "traffic": ("busy", "busiest", "traffic", "active", "density", "present", "operating", "vessels in",
+                "ships in", "boats in"),
+}
+# "How many ..." asks for a count of whatever else the question is about; alone it means traffic.
+COUNT_WORDS = ("how many", "number of", "count")
+FLEET_HINTS = ("which", "what ships", "what vessels", "any ship", "any vessel", "ships", "vessels", "boats",
+               "fleet", "area", "region", "top", "most", "all ")
+WINDOW_PATTERNS = (("1h", r"\b(last|past|previous) hour\b|\b1 ?h(ou)?r?\b|\b60 min"),
+                   ("6h", r"\b6 ?h(ou)?r?s?\b|\bsix hours\b"),
+                   ("7d", r"\bweek\b|\b7 ?d(ay)?s?\b|\bseven days\b"),
+                   ("24h", r"\btoday\b|\b24 ?h(ou)?r?s?\b|\b(last|past) day\b|\byesterday\b"))
+CLASS_LABEL = {"tanker": "tankers", "cargo": "cargo ships", "passenger": "passenger ships", "fishing": "fishing boats",
+               "tug": "tugs", "pleasure": "pleasure craft", "military": "military vessels",
+               "sar": "search-and-rescue vessels", "other": "other vessels"}
+
+
+def _has(q: str, words: tuple[str, ...]) -> bool:
+    return any(re.search(r"(?<![a-z])" + re.escape(w), q) for w in words)
+
+
+@dataclass
+class Scope:
+    regions: list[str] = field(default_factory=list)
+    classes: list[str] = field(default_factory=list)
+    anomaly_types: list[str] = field(default_factory=list)
+    intents: list[str] = field(default_factory=list)
+    window: str = "24h"
+    ports: list[dict[str, Any]] = field(default_factory=list)
+    reading: list[str] = field(default_factory=list)  # how the planner read the question, shown to the user
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@lru_cache(maxsize=1)
+def region_table() -> dict[str, dict[str, Any]]:
+    regs = load_regions(str(ROOT / "config" / "regions.yaml"), allow_global=True)
+    return {r.id: {"name": r.name.split(" (")[0], "boxes": [[list(p) for p in b] for b in r.boxes]}
+            for r in regs if r.id != "global"}
+
+
+def region_names(ids: list[str]) -> str:
+    t = region_table()
+    names = [t[i]["name"] if i in t else i for i in ids]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def is_fleet_question(question: str | None) -> bool:
+    """True when the question is clearly about an area or a group of ships: it names a region or a
+    ship type, or asks about ships in the plural. Topic words alone ("spoofing") are not enough,
+    since "Did WATCHDOG show signs of spoofing?" is about one named ship."""
+    q = (question or "").lower()
+    if not q:
+        return False
+    s = plan_words(q)
+    return bool(s["regions"] or s["classes"] or _has(q, FLEET_HINTS))
+
+
+def plan_words(q: str) -> dict[str, list[str]]:
+    regions = [rid for rid, words in REGION_ALIASES.items() if rid in region_table() and _has(q, words)]
+    for rid, r in region_table().items():  # the configured names work too ("Strait of Hormuz")
+        if rid not in regions and r["name"].lower() in q:
+            regions.append(rid)
+    classes = [c for c, words in CLASS_WORDS.items() if _has(q, words)]
+    types = [t for t, words in TYPE_WORDS.items() if _has(q, words)]
+    intents = [i for i, words in INTENT_WORDS.items() if _has(q, words)]
+    if types and "anomalies" not in intents:
+        intents.append("anomalies")
+    if not intents and _has(q, COUNT_WORDS):
+        intents.append("traffic")
+    return {"regions": regions, "classes": classes, "types": types, "intents": intents}
+
+
+async def plan(conn: Conn, question: str | None, default_window: str) -> Scope:
+    q = (question or "").lower()
+    w = plan_words(q)
+    window = next((name for name, pat in WINDOW_PATTERNS if re.search(pat, q)), default_window)
+    s = Scope(regions=w["regions"], classes=w["classes"], anomaly_types=w["types"], intents=w["intents"],
+              window=window)
+    if "ports" in s.intents and q:
+        # A port named in the question, matched on whole words, longest names first.
+        names = await rows(conn, "SELECT id, name, country FROM ports WHERE length(name) >= 4")
+        hits = [dict(p) for p in names if re.search(r"(?<![a-z])" + re.escape(p["name"].lower()) + r"(?![a-z])", q)]
+        s.ports = sorted(hits, key=lambda p: -len(p["name"]))[:3]
+    if not s.intents:
+        s.intents = ["traffic", "anomalies", "risk"]
+        s.reading.append("No specific topic was recognised, so this is an overview of traffic, warnings and risk.")
+    if s.regions:
+        s.reading.append(f"Area: {region_names(s.regions)}.")
+    else:
+        s.reading.append("Area: all monitored regions.")
+    if s.classes:
+        s.reading.append("Ships: " + ", ".join(CLASS_LABEL[c] for c in s.classes) + ".")
+    if s.anomaly_types:
+        s.reading.append("Warnings about: " + ", ".join(t.replace("_", " ") for t in s.anomaly_types) + ".")
+    if s.ports:
+        s.reading.append("Port: " + ", ".join(p["name"] for p in s.ports) + ".")
+    if window != default_window:
+        s.reading.append(f"Time: {window}, taken from the question.")
+    return s
+
+
+# -- shared filters (the validator builds its own copies) ---------------------------------------
+def _boxes_sql(regions: list[str], col: str) -> tuple[str, list[Any]]:
+    t = region_table()
+    parts, params = [], []
+    for rid in regions:
+        for (lat0, lon0), (lat1, lon1) in t.get(rid, {}).get("boxes", []):
+            parts.append(f"ST_Intersects({col}, ST_MakeEnvelope(%s, %s, %s, %s, 4326))")
+            params += [lon0, lat0, lon1, lat1]
+    return ("(" + " OR ".join(parts) + ")" if parts else "FALSE"), params
+
+
+CLASS_ONE = {"tanker": "tanker", "cargo": "cargo ship", "passenger": "passenger ship", "fishing": "fishing boat",
+             "tug": "tug", "pleasure": "pleasure craft", "military": "military vessel",
+             "sar": "search-and-rescue vessel", "other": "other vessel"}
+
+
+def scope_desc(s: dict[str, Any], one: bool = False) -> str:
+    labels = CLASS_ONE if one else CLASS_LABEL
+    who = " or ".join(labels[c] for c in s.get("classes") or []) or ("vessel" if one else "vessels")
+    where = region_names(s["regions"]) if s.get("regions") else "all monitored regions"
+    return f"{who} in {where}"
+
+
+# -- tools --------------------------------------------------------------------------------------
+def live_tolerance(spec: dict[str, Any]) -> int:
+    """How far a re-count may differ from a claimed count. Counts that filter on a ship's current type,
+    or place findings and ratings by the ship's current location, can move by a few while live static
+    reports keep updating vessels between counting and re-counting: they allow 0.5% (rounded up).
+    Everything else, and every claimed zero, must match exactly. The validator derives this from the
+    claim's own filters; it never takes a tolerance from the claim."""
+    live = bool(spec.get("classes")) or (
+        spec.get("type") in ("fleet_anomaly_count", "fleet_risk_count") and bool(spec.get("regions")))
+    expected = int(spec.get("expected") or 0)
+    return -(-expected * 5 // 1000) if live and expected > 0 else 0
+
+
+async def count_vessels(conn: Conn, regions: list[str], classes: list[str], start: datetime, end: datetime) -> int:
+    r = await rows(conn, """
+        SELECT count(DISTINCT vp.mmsi) AS n FROM vessel_positions vp
+        LEFT JOIN vessels v ON v.mmsi = vp.mmsi
+        WHERE vp.event_time >= %s AND vp.event_time < %s AND vp.received_at < %s
+          AND (cardinality(%s::text[]) = 0 OR vp.region = ANY(%s))
+          AND (cardinality(%s::text[]) = 0 OR v.vessel_class = ANY(%s))""",
+                   (start, end, end, regions, regions, classes, classes))
+    return int(r[0]["n"])
+
+
+async def traffic(conn: Conn, s: dict[str, Any], start: datetime, end: datetime,
+                  breakdown: bool = True) -> list[Draft]:
+    src = {"agent": "fleet", "tool": "traffic"}
+    base = {"type": "fleet_vessel_count", "start": start.isoformat(), "end": end.isoformat()}
+    regions, classes = s["regions"], s["classes"]
+    n = await count_vessels(conn, regions, classes, start, end)
+    out = [draft("count", f"{n} distinct {scope_desc(s)} reported a position in the window.", n,
+                 {**base, "regions": regions, "classes": classes, "expected": n},
+                 src, "traffic")]
+    if not breakdown:
+        return out
+    if not classes and n:
+        by = await rows(conn, """
+            SELECT v.vessel_class AS c, count(DISTINCT vp.mmsi) AS n FROM vessel_positions vp
+            JOIN vessels v ON v.mmsi = vp.mmsi
+            WHERE vp.event_time >= %s AND vp.event_time < %s AND vp.received_at < %s AND v.vessel_class IS NOT NULL
+              AND (cardinality(%s::text[]) = 0 OR vp.region = ANY(%s))
+            GROUP BY 1 ORDER BY 2 DESC LIMIT 6""", (start, end, end, regions, regions))
+        for r in by:
+            out.append(draft("count", f"{r['n']} of them were {CLASS_LABEL.get(r['c'], r['c'])}.", r["n"],
+                             {**base, "regions": regions, "classes": [r["c"]], "expected": r["n"]}, src, "traffic"))
+    if not regions and n:
+        by = await rows(conn, """
+            SELECT vp.region AS r, count(DISTINCT vp.mmsi) AS n FROM vessel_positions vp
+            LEFT JOIN vessels v ON v.mmsi = vp.mmsi
+            WHERE vp.event_time >= %s AND vp.event_time < %s AND vp.received_at < %s AND vp.region IS NOT NULL
+              AND (cardinality(%s::text[]) = 0 OR v.vessel_class = ANY(%s))
+            GROUP BY 1 ORDER BY 2 DESC LIMIT 8""", (start, end, end, classes, classes))
+        for r in by:
+            if r["r"] not in region_table():
+                continue
+            out.append(draft("count", f"{r['n']} {scope_desc({**s, 'regions': [r['r']]})}.", r["n"],
+                             {**base, "regions": [r["r"]], "classes": classes, "expected": r["n"]}, src, "traffic"))
+    return out
+
+
+ANOMALY_SCOPE = """
+    FROM anomalies a
+    LEFT JOIN vessels v ON v.mmsi = a.mmsi
+    LEFT JOIN vessel_latest vl ON vl.mmsi = a.mmsi
+    WHERE a.window_end >= %s AND a.window_start < %s AND a.detected_at < %s
+      AND (cardinality(%s::text[]) = 0 OR a.type = ANY(%s))
+      AND (cardinality(%s::text[]) = 0 OR v.vessel_class = ANY(%s))
+      AND (cardinality(%s::text[]) = 0 OR {region})"""
+
+
+def anomaly_region_sql(regions: list[str]) -> tuple[str, list[Any]]:
+    """A finding is in a region if its location is in a region box; findings without a location
+    (identity changes) use the vessel's current region."""
+    box, params = _boxes_sql(regions, "a.geom")
+    return f"(CASE WHEN a.geom IS NOT NULL THEN {box} ELSE vl.region = ANY(%s) END)", [*params, regions]
+
+
+async def anomalies(conn: Conn, s: dict[str, Any], start: datetime, end: datetime) -> tuple[list[Draft], list[dict[str, Any]]]:
+    src = {"agent": "fleet", "tool": "anomalies"}
+    regions, classes, types = s["regions"], s["classes"], s["anomaly_types"]
+    region, rparams = anomaly_region_sql(regions)
+    where = ANOMALY_SCOPE.format(region=region)
+    params = [start, end, end, types, types, classes, classes, regions, *rparams]
+    base = {"type": "fleet_anomaly_count", "regions": regions, "classes": classes, "start": start.isoformat(),
+            "end": end.isoformat()}
+    total = await rows(conn, f"SELECT count(*) AS n, count(DISTINCT a.mmsi) AS v {where}", params)  # noqa: S608
+    n, nv = int(total[0]["n"]), int(total[0]["v"])
+    what = ", ".join(t.replace("_", " ") for t in types) + " warnings" if types else "warnings"
+    out = [draft("count", f"{n} {what} were raised for {scope_desc(s)} in the window.", n,
+                 {**base, "anomaly_types": types, "expected": n}, src, "anomalies"),
+           draft("count", f"They involve {nv} distinct vessels.", nv,
+                 {**base, "anomaly_types": types, "distinct_vessels": True, "expected": nv},
+                 src, "anomalies")]
+    if n and len(types) != 1:
+        by = await rows(conn, f"SELECT a.type AS t, count(*) AS n {where} GROUP BY 1 ORDER BY 2 DESC LIMIT 6",  # noqa: S608
+                        params)
+        for r in by:
+            out.append(draft("count", f"{r['n']} were {r['t'].replace('_', ' ')} warnings.", r["n"],
+                             {**base, "anomaly_types": [r["t"]], "expected": r["n"]},
+                             src, "anomalies"))
+    top = await rows(conn, f"""
+        SELECT a.id, a.mmsi, a.type, a.severity, a.score, a.status, a.method, a.evidence, a.window_start,
+               a.window_end, v.name {where}
+        ORDER BY CASE a.severity WHEN 'critical' THEN 5 WHEN 'high' THEN 4 WHEN 'medium' THEN 3
+                                 WHEN 'low' THEN 2 ELSE 1 END DESC, a.score DESC NULLS LAST, a.window_end DESC
+        LIMIT 8""", params)  # noqa: S608
+    for a in top:
+        who = f"{a['name'] or 'unnamed vessel'} (MMSI {a['mmsi']})"
+        summary = a["evidence"].get("summary", a["type"])
+        out.append(draft("anomaly", f"Anomaly #{a['id']}, {who}: {a['type']}, {a['severity']}, {a['status']}. {summary}",
+                         {"id": a["id"], "type": a["type"], "severity": a["severity"], "status": a["status"],
+                          "mmsi": a["mmsi"], "name": a["name"], "detail": evidence_detail(a["evidence"])},
+                         {"type": "anomaly", "id": a["id"], "mmsi": a["mmsi"], "anomaly_type": a["type"],
+                          "severity": a["severity"], "name": a["name"]},
+                         {**src, "method": a["method"]}, "anomalies", [f"anomaly:{a['id']}"]))
+    facts = [{"id": a["id"], "method": a["method"], "evidence": a["evidence"]} for a in top]
+    return out, facts
+
+
+RISK_LATEST = """
+    WITH latest AS (
+        SELECT DISTINCT ON (mmsi) mmsi, computed_at, risk_score, level FROM risk_history
+        WHERE computed_at <= %s AND computed_at > %s - interval '{lookback}'
+        ORDER BY mmsi, computed_at DESC)
+    SELECT {cols} FROM latest l
+    LEFT JOIN vessels v ON v.mmsi = l.mmsi
+    LEFT JOIN vessel_latest vl ON vl.mmsi = l.mmsi
+    WHERE (cardinality(%s::text[]) = 0 OR vl.region = ANY(%s))
+      AND (cardinality(%s::text[]) = 0 OR v.vessel_class = ANY(%s)) {extra}"""
+
+
+async def risk(conn: Conn, s: dict[str, Any], end: datetime) -> list[Draft]:
+    src = {"agent": "fleet", "tool": "risk"}
+    regions, classes = s["regions"], s["classes"]
+    params = [end, end, regions, regions, classes, classes]
+    sql = RISK_LATEST.format(lookback=RISK_LOOKBACK, cols="l.level AS level, count(*) AS n", extra="GROUP BY 1")
+    levels = {r["level"]: int(r["n"]) for r in await rows(conn, sql, params)}
+    rated = sum(levels.values())
+    base = {"type": "fleet_risk_count", "regions": regions, "classes": classes, "end": end.isoformat()}
+    out = [draft("count", f"{rated} {scope_desc(s)} had a risk rating computed in the {RISK_LOOKBACK} before the "
+                          "end of the window.", rated, {**base, "level": None, "expected": rated},
+                 src, "risk")]
+    for level in ("CRITICAL", "WARNING"):
+        k = levels.get(level, 0)
+        out.append(draft("count", f"{k} of them were rated {level}.", k,
+                         {**base, "level": level, "expected": k}, src, "risk"))
+    sql = RISK_LATEST.format(lookback=RISK_LOOKBACK, cols="l.mmsi, l.computed_at, l.risk_score, l.level, v.name",
+                             extra="ORDER BY l.risk_score DESC, l.mmsi LIMIT 8")
+    for r in await rows(conn, sql, params):
+        score = round(float(r["risk_score"]), 4)
+        who = f"{r['name'] or 'unnamed vessel'} (MMSI {r['mmsi']})"
+        out.append(draft("risk", f"{who}: risk score {score} ({r['level']}) computed {fmt_t(r['computed_at'])}.",
+                         {"score": score, "level": r["level"], "mmsi": r["mmsi"], "name": r["name"]},
+                         {"type": "risk", "mmsi": r["mmsi"], "computed_at": r["computed_at"].isoformat(),
+                          "score": score, "level": r["level"], "name": r["name"]}, src, "risk"))
+    return out
+
+
+PORT_SCOPE = """
+    FROM port_calls pc JOIN ports p ON p.id = pc.port_id LEFT JOIN vessels v ON v.mmsi = pc.mmsi
+    WHERE pc.arrival >= %s AND pc.arrival < %s
+      AND (cardinality(%s::int[]) = 0 OR pc.port_id = ANY(%s))
+      AND (cardinality(%s::text[]) = 0 OR v.vessel_class = ANY(%s))
+      AND (cardinality(%s::text[]) = 0 OR {region})"""
+
+
+def port_region_sql(regions: list[str]) -> tuple[str, list[Any]]:
+    return _boxes_sql(regions, "p.center")
+
+
+async def ports(conn: Conn, s: dict[str, Any], start: datetime, end: datetime) -> list[Draft]:
+    src = {"agent": "fleet", "tool": "port_calls"}
+    regions, classes = s["regions"], s["classes"]
+    port_ids = [p["id"] for p in s.get("ports") or []]
+    region, rparams = port_region_sql(regions)
+    where = PORT_SCOPE.format(region=region)
+    params = [start, end, port_ids, port_ids, classes, classes, regions, *rparams]
+    base = {"type": "fleet_port_call_count", "regions": regions, "classes": classes, "start": start.isoformat(),
+            "end": end.isoformat()}
+    n = int((await rows(conn, f"SELECT count(*) AS n {where}", params))[0]["n"])  # noqa: S608
+    at = ", ".join(p["name"] for p in s.get("ports") or []) or None
+    out = [draft("count", f"{n} port arrivals by {scope_desc(s)}{' at ' + at if at else ''} in the window.", n,
+                 {**base, "port_ids": port_ids, "expected": n}, src, "ports")]
+    if n and len(port_ids) != 1:
+        busiest = await rows(conn, f"SELECT p.id, p.name, count(*) AS n {where} GROUP BY 1, 2 ORDER BY 3 DESC, 2 LIMIT 5",  # noqa: S608
+                             params)
+        for r in busiest:
+            out.append(draft("count", f"{r['n']} of them were at {r['name']}.", r["n"],
+                             {**base, "port_ids": [r["id"]], "port_name": r["name"], "expected": r["n"]}, src, "ports"))
+    recent = await rows(conn, f"""SELECT pc.id, pc.mmsi, pc.port_id, pc.arrival, p.name AS port, v.name
+                                  {where} ORDER BY pc.arrival DESC LIMIT 6""", params)  # noqa: S608
+    for r in recent:
+        who = f"{r['name'] or 'unnamed vessel'} (MMSI {r['mmsi']})"
+        out.append(draft("port_call", f"{who} arrived at {r['port']} at {fmt_t(r['arrival'])}.",
+                         {"port": r["port"], "arrival": fmt_t(r["arrival"]), "mmsi": r["mmsi"], "name": r["name"]},
+                         {"type": "port_call", "id": r["id"], "mmsi": r["mmsi"], "port_id": r["port_id"],
+                          "arrival": r["arrival"].isoformat(), "name": r["name"], "port_name": r["port"]},
+                         src, "ports"))
+    return out
+
+
+async def assess(conn: Conn, s: dict[str, Any], start: datetime, end: datetime) -> dict[str, Any]:
+    claims: list[Draft] = []
+    facts: dict[str, Any] = {"analytics": {"anomalies": []}}
+    if "traffic" in s["intents"]:
+        claims += await traffic(conn, s, start, end)
+    elif "anomalies" in s["intents"]:  # how many ships were looked at, so "none found" means something
+        claims += await traffic(conn, s, start, end, breakdown=False)
+    if "anomalies" in s["intents"]:
+        c, f = await anomalies(conn, s, start, end)
+        claims += c
+        facts["analytics"]["anomalies"] = f
+    if "risk" in s["intents"]:
+        claims += await risk(conn, s, end)
+    if "ports" in s["intents"]:
+        claims += await ports(conn, s, start, end)
+    return {"claims": claims, "facts": facts}
+
+
+# -- plain-language answer ------------------------------------------------------------------------
+def fleet_plain(claims: list[dict[str, Any]], scope: dict[str, Any], window: str) -> dict[str, Any]:
+    """Short, cited statements for a fleet answer, built only from the verified claims."""
+    from investigation.plain import (
+        GLOSSARY,
+        SEVERITY_WORDS,
+        STATUS_WORDS,
+        TYPE_NAMES,
+        WINDOW_WORDS,
+        _anomaly_sentence,
+    )
+
+    when = WINDOW_WORDS.get(window, window)
+    by_tool: dict[str, list[dict[str, Any]]] = {}
+    for c in claims:
+        by_tool.setdefault(c["source"].get("tool", ""), []).append(c)
+    points: list[dict[str, Any]] = [{"group": "context", "tone": "info", "label": "How the question was read",
+                                     "text": " ".join(scope.get("reading") or []), "claim_ids": []}]
+    head: list[str] = []
+    head_ids: list[str] = []
+    terms = {"MMSI"}
+
+    t = by_tool.get("traffic", [])
+    seen = None
+    if t:
+        total, parts = t[0], t[1:]
+        seen = total["value"]
+        if seen:
+            head.append(f"{seen:,} {scope_desc(scope, seen == 1)} {'was' if seen == 1 else 'were'} active in {when}.")
+        else:
+            head.append(f"No {scope_desc(scope)} reported a position in {when}, so there was nothing to check. "
+                        "Receiver coverage there may be limited.")
+        head_ids.append(total["id"])
+        if parts:
+            points.append({"group": "context", "tone": "info", "label": "Traffic breakdown",
+                           "text": " ".join(c["text"] for c in parts), "claim_ids": [c["id"] for c in parts]})
+
+    a = by_tool.get("anomalies", [])
+    if a:
+        counts = [c for c in a if c["kind"] == "count"]
+        listed = [c for c in a if c["kind"] == "anomaly"]
+        n, nv = counts[0]["value"], counts[1]["value"]
+        types = scope.get("anomaly_types") or []
+        names = [TYPE_NAMES.get(t, (t.replace("_", " "), t.replace("_", " ") + " warnings"))[1] for t in types]
+        what = (", ".join(names[:-1]) + " or " + names[-1]) if len(names) > 1 else (names[0] if names else "warnings")
+        if n:
+            if len(types) == 1:
+                noun = TYPE_NAMES.get(types[0], (types[0].replace("_", " ") + " warning",))[0] if n == 1 else what
+            else:
+                noun = "warning" if n == 1 else "warnings"
+            head.append(f"{n:,} {noun} {'were' if n != 1 else 'was'} recorded, "
+                        f"involving {nv:,} ship{'s' if nv != 1 else ''}.")
+        elif seen != 0:  # with no ships seen, the traffic sentence already says there was nothing to check
+            head.append(f"No {what} were recorded for {scope_desc(scope)} in {when}.")
+        head_ids += [counts[0]["id"], counts[1]["id"]]
+        if len(counts) > 2:
+            by_type = "; ".join(
+                f"{c['value']:,} {TYPE_NAMES.get(c['verify']['anomaly_types'][0], ('', c['verify']['anomaly_types'][0].replace('_', ' ') + ' warnings'))[1]}"
+                for c in counts[2:])
+            points.append({"group": "warnings", "tone": "alert", "label": "Warnings by type",
+                           "text": by_type[0].upper() + by_type[1:] + ".", "claim_ids": [c["id"] for c in counts[2:]]})
+        for c in listed:
+            v = c["value"]
+            single = TYPE_NAMES.get(v["type"], (v["type"].replace("_", " "),))[0]
+            who = v.get("name") or f"MMSI {v['mmsi']}"
+            label = f"{who}: {single} ({SEVERITY_WORDS.get(v['severity'], v['severity'])}, " \
+                    f"{STATUS_WORDS.get(v.get('status', ''), v.get('status') or 'status unknown')})"
+            points.append({"group": "warnings", "tone": "alert", "label": label,
+                           "text": _anomaly_sentence(who, v.get("detail") or {}, v["type"]), "claim_ids": [c["id"]]})
+
+    r = by_tool.get("risk", [])
+    if r:
+        counts = [c for c in r if c["kind"] == "count"]
+        listed = [c for c in r if c["kind"] == "risk"]
+        crit, warn = counts[1]["value"], counts[2]["value"]
+        head.append(f"Of {counts[0]['value']:,} rated {scope_desc(scope)}, {crit:,} {'is' if crit == 1 else 'are'} "
+                    f"rated critical and {warn:,} warning on the risk scale.")
+        head_ids += [c["id"] for c in counts]
+        terms.add("risk rating")
+        if listed:
+            text = "; ".join(f"{c['value'].get('name') or 'MMSI ' + str(c['value']['mmsi'])} "
+                             f"({str(c['value']['level']).lower()}, {float(c['value']['score']):.2f})" for c in listed)
+            points.append({"group": "warnings" if crit or warn else "context", "tone": "alert" if crit else "info",
+                           "label": "Highest risk ratings", "text": text + ".", "claim_ids": [c["id"] for c in listed]})
+
+    p = by_tool.get("port_calls", [])
+    if p:
+        counts = [c for c in p if c["kind"] == "count"]
+        listed = [c for c in p if c["kind"] == "port_call"]
+        n = counts[0]["value"]
+        at = " at " + ", ".join(x["name"] for x in scope.get("ports") or []) if scope.get("ports") else ""
+        head.append(f"{n:,} port arrival{'s' if n != 1 else ''}{at} by {scope_desc(scope, n == 1)} in {when}.")
+        head_ids.append(counts[0]["id"])
+        if len(counts) > 1:
+            points.append({"group": "context", "tone": "info", "label": "Busiest ports",
+                           "text": " ".join(c["text"] for c in counts[1:]), "claim_ids": [c["id"] for c in counts[1:]]})
+        if listed:
+            points.append({"group": "context", "tone": "info", "label": "Latest arrivals",
+                           "text": " ".join(c["text"] for c in listed), "claim_ids": [c["id"] for c in listed]})
+
+    block = {"mmsi": 0, "name": scope_desc(scope), "headline": " ".join(head) or "Nothing matched the question.",
+             "headline_claim_ids": head_ids, "points": points}
+    return {"vessels": [], "fleet": block, "glossary": [{"term": k, "meaning": GLOSSARY[k]} for k in GLOSSARY if k in terms],
+            "method": "Plain-language rewrite of the verified claims by fixed templates; numbers are the claims' own "
+                      "values. Counts that depend on a ship's current type or location may drift by up to 0.5% "
+                      "while live data arrives; the validator re-counts them and records the difference."}
