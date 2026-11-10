@@ -24,6 +24,462 @@
         "title": "ActiveVessels",
         "type": "object"
       },
+      "Agent": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "lane": {
+            "title": "Lane",
+            "type": "string"
+          },
+          "last_active": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Active"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "quota": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quota"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "integer"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "stats": {
+            "$ref": "#/components/schemas/AgentStats"
+          },
+          "timeout_s": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timeout S"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "stage",
+          "lane",
+          "role",
+          "tools",
+          "quota",
+          "timeout_s",
+          "state",
+          "last_active",
+          "stats"
+        ],
+        "title": "Agent",
+        "type": "object"
+      },
+      "AgentActivity": {
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/Agent"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "data_agents": {
+            "items": {
+              "$ref": "#/components/schemas/DataAgent"
+            },
+            "title": "Data Agents",
+            "type": "array"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/AgentEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/AgentLink"
+            },
+            "title": "Links",
+            "type": "array"
+          },
+          "now": {
+            "title": "Now",
+            "type": "string"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/AgentRun"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/AgentTotals"
+          }
+        },
+        "required": [
+          "now",
+          "agents",
+          "links",
+          "runs",
+          "events",
+          "data_agents",
+          "totals"
+        ],
+        "title": "AgentActivity",
+        "type": "object"
+      },
+      "AgentEvent": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "investigation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Investigation"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "payload_sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payload Sha256"
+          },
+          "recipient": {
+            "title": "Recipient",
+            "type": "string"
+          },
+          "sender": {
+            "title": "Sender",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "ts": {
+            "title": "Ts",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "ts",
+          "sender",
+          "recipient",
+          "kind",
+          "status",
+          "investigation",
+          "payload_sha256"
+        ],
+        "title": "AgentEvent",
+        "type": "object"
+      },
+      "AgentLink": {
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "target",
+          "kind"
+        ],
+        "title": "AgentLink",
+        "type": "object"
+      },
+      "AgentRun": {
+        "properties": {
+          "claims": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claims"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "duration_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration S"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/RunStep"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "verified": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified"
+          },
+          "working": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Working",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "question",
+          "status",
+          "created_by",
+          "created_at",
+          "completed_at",
+          "duration_s",
+          "mode",
+          "working",
+          "claims",
+          "verified",
+          "steps"
+        ],
+        "title": "AgentRun",
+        "type": "object"
+      },
+      "AgentStats": {
+        "properties": {
+          "avg_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Ms"
+          },
+          "errors_24h": {
+            "title": "Errors 24H",
+            "type": "integer"
+          },
+          "messages_24h": {
+            "title": "Messages 24H",
+            "type": "integer"
+          },
+          "p95_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P95 Ms"
+          },
+          "runs_24h": {
+            "title": "Runs 24H",
+            "type": "integer"
+          },
+          "tool_calls_avg": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Calls Avg"
+          }
+        },
+        "required": [
+          "messages_24h",
+          "runs_24h",
+          "avg_ms",
+          "p95_ms",
+          "errors_24h",
+          "tool_calls_avg"
+        ],
+        "title": "AgentStats",
+        "type": "object"
+      },
+      "AgentTotals": {
+        "properties": {
+          "avg_pipeline_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Pipeline S"
+          },
+          "by_status_24h": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Status 24H",
+            "type": "object"
+          },
+          "investigations_24h": {
+            "title": "Investigations 24H",
+            "type": "integer"
+          },
+          "messages_1h": {
+            "title": "Messages 1H",
+            "type": "integer"
+          },
+          "messages_24h": {
+            "title": "Messages 24H",
+            "type": "integer"
+          },
+          "rejected_24h": {
+            "title": "Rejected 24H",
+            "type": "integer"
+          },
+          "running": {
+            "title": "Running",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "messages_1h",
+          "messages_24h",
+          "rejected_24h",
+          "investigations_24h",
+          "by_status_24h",
+          "avg_pipeline_s",
+          "running"
+        ],
+        "title": "AgentTotals",
+        "type": "object"
+      },
       "AnalyticsRun": {
         "properties": {
           "created": {
@@ -940,6 +1396,71 @@
         "title": "CourseChangeStats",
         "type": "object"
       },
+      "DataAgent": {
+        "properties": {
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "durations_s": {
+            "items": {
+              "type": "number"
+            },
+            "title": "Durations S",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_active": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Active"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "role",
+          "state",
+          "last_active",
+          "detail",
+          "durations_s"
+        ],
+        "title": "DataAgent",
+        "type": "object"
+      },
       "DataQuality": {
         "properties": {
           "fixes_last_24h": {
@@ -1242,6 +1763,22 @@
           "evidence"
         ],
         "title": "Encounter",
+        "type": "object"
+      },
+      "Envelope_AgentActivity_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AgentActivity"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/services__api__v1__common__Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "title": "Envelope[AgentActivity]",
         "type": "object"
       },
       "Envelope_AnalyticsStatus_": {
@@ -2490,7 +3027,7 @@
                 "type": "null"
               }
             ],
-            "description": "Released only when every claim was verified",
+            "description": "Released only when every claim was verified, or (status unanswered) guidance on what can be asked",
             "title": "Report"
           },
           "status": {
@@ -2498,7 +3035,8 @@
               "running",
               "validated",
               "blocked",
-              "failed"
+              "failed",
+              "unanswered"
             ],
             "title": "Status",
             "type": "string"
@@ -4258,6 +4796,34 @@
           "note"
         ],
         "title": "RiskSummary",
+        "type": "object"
+      },
+      "RunStep": {
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "string"
+          },
+          "done": {
+            "title": "Done",
+            "type": "boolean"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "ts": {
+            "title": "Ts",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent",
+          "kind",
+          "ts",
+          "done"
+        ],
+        "title": "RunStep",
         "type": "object"
       },
       "SearchHit": {
@@ -6166,6 +6732,51 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/agents/activity": {
+      "get": {
+        "operationId": "activity_api_v1_agents_activity_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 60,
+              "maximum": 200,
+              "minimum": 10,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_AgentActivity_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Live agent activity: agents, message stream, investigations in flight, data agents",
+        "tags": [
+          "agents"
+        ]
+      }
+    },
     "/api/v1/analytics/baselines": {
       "get": {
         "operationId": "baselines_api_v1_analytics_baselines_get",

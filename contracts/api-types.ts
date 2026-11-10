@@ -5,6 +5,23 @@
  */
 
 export interface paths {
+    "/api/v1/agents/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Live agent activity: agents, message stream, investigations in flight, data agents */
+        get: operations["activity_api_v1_agents_activity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/analytics/baselines": {
         parameters: {
             query?: never;
@@ -734,6 +751,135 @@ export interface components {
             /** Last 60 Min */
             last_60_min: number;
         };
+        /** Agent */
+        Agent: {
+            /** Id */
+            id: string;
+            /** Lane */
+            lane: string;
+            /** Last Active */
+            last_active: string | null;
+            /** Name */
+            name: string;
+            /** Quota */
+            quota: number | null;
+            /** Role */
+            role: string;
+            /** Stage */
+            stage: number;
+            /** State */
+            state: string;
+            stats: components["schemas"]["AgentStats"];
+            /** Timeout S */
+            timeout_s: number | null;
+            /** Tools */
+            tools: string[];
+        };
+        /** AgentActivity */
+        AgentActivity: {
+            /** Agents */
+            agents: components["schemas"]["Agent"][];
+            /** Data Agents */
+            data_agents: components["schemas"]["DataAgent"][];
+            /** Events */
+            events: components["schemas"]["AgentEvent"][];
+            /** Links */
+            links: components["schemas"]["AgentLink"][];
+            /** Now */
+            now: string;
+            /** Runs */
+            runs: components["schemas"]["AgentRun"][];
+            totals: components["schemas"]["AgentTotals"];
+        };
+        /** AgentEvent */
+        AgentEvent: {
+            /** Id */
+            id: number;
+            /** Investigation */
+            investigation: string | null;
+            /** Kind */
+            kind: string;
+            /** Payload Sha256 */
+            payload_sha256: string | null;
+            /** Recipient */
+            recipient: string;
+            /** Sender */
+            sender: string;
+            /** Status */
+            status: string;
+            /** Ts */
+            ts: string;
+        };
+        /** AgentLink */
+        AgentLink: {
+            /** Kind */
+            kind: string;
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
+        };
+        /** AgentRun */
+        AgentRun: {
+            /** Claims */
+            claims: number | null;
+            /** Completed At */
+            completed_at: string | null;
+            /** Created At */
+            created_at: string;
+            /** Created By */
+            created_by: string;
+            /** Duration S */
+            duration_s: number | null;
+            /** Id */
+            id: string;
+            /** Mode */
+            mode: string | null;
+            /** Question */
+            question: string | null;
+            /** Status */
+            status: string;
+            /** Steps */
+            steps: components["schemas"]["RunStep"][];
+            /** Verified */
+            verified: number | null;
+            /** Working */
+            working: string[];
+        };
+        /** AgentStats */
+        AgentStats: {
+            /** Avg Ms */
+            avg_ms: number | null;
+            /** Errors 24H */
+            errors_24h: number;
+            /** Messages 24H */
+            messages_24h: number;
+            /** P95 Ms */
+            p95_ms: number | null;
+            /** Runs 24H */
+            runs_24h: number;
+            /** Tool Calls Avg */
+            tool_calls_avg: number | null;
+        };
+        /** AgentTotals */
+        AgentTotals: {
+            /** Avg Pipeline S */
+            avg_pipeline_s: number | null;
+            /** By Status 24H */
+            by_status_24h: {
+                [key: string]: number;
+            };
+            /** Investigations 24H */
+            investigations_24h: number;
+            /** Messages 1H */
+            messages_1h: number;
+            /** Messages 24H */
+            messages_24h: number;
+            /** Rejected 24H */
+            rejected_24h: number;
+            /** Running */
+            running: number;
+        };
         /** AnalyticsRun */
         AnalyticsRun: {
             /** Created */
@@ -1042,6 +1188,25 @@ export interface components {
             /** Sharp Changes */
             sharp_changes: number;
         };
+        /** DataAgent */
+        DataAgent: {
+            /** Detail */
+            detail: string | null;
+            /** Durations S */
+            durations_s: number[];
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Last Active */
+            last_active: string | null;
+            /** Name */
+            name: string;
+            /** Role */
+            role: string;
+            /** State */
+            state: string;
+        };
         /** DataQuality */
         DataQuality: {
             /** Fixes Last 24H */
@@ -1150,6 +1315,11 @@ export interface components {
              * Format: date-time
              */
             start: string;
+        };
+        /** Envelope[AgentActivity] */
+        Envelope_AgentActivity_: {
+            data: components["schemas"]["AgentActivity"];
+            meta: components["schemas"]["services__api__v1__common__Meta"];
         };
         /** Envelope[AnalyticsStatus] */
         Envelope_AnalyticsStatus_: {
@@ -1584,7 +1754,7 @@ export interface components {
             question: string | null;
             /**
              * Report
-             * @description Released only when every claim was verified
+             * @description Released only when every claim was verified, or (status unanswered) guidance on what can be asked
              */
             report: {
                 [key: string]: unknown;
@@ -1593,7 +1763,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "running" | "validated" | "blocked" | "failed";
+            status: "running" | "validated" | "blocked" | "failed" | "unanswered";
             /** Trace */
             trace: {
                 [key: string]: unknown;
@@ -2160,6 +2330,17 @@ export interface components {
              * @enum {string}
              */
             status: "not_computed" | "computed";
+        };
+        /** RunStep */
+        RunStep: {
+            /** Agent */
+            agent: string;
+            /** Done */
+            done: boolean;
+            /** Kind */
+            kind: string;
+            /** Ts */
+            ts: string;
         };
         /** SearchHit */
         SearchHit: {
@@ -2826,6 +3007,37 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    activity_api_v1_agents_activity_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_AgentActivity_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     baselines_api_v1_analytics_baselines_get: {
         parameters: {
             query?: {

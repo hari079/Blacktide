@@ -305,3 +305,37 @@ async def test_api_create_get_export(api: httpx.AsyncClient) -> None:
     vh = {"Authorization": f"Bearer {tok['access_token']}"}
     assert (await api.post("/api/v1/investigations", headers=vh, json={"mmsi": [V]})).status_code == 403
     assert (await api.post("/api/v1/investigations", headers=h, json={})).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_api_unanswered_and_agent_activity(api: httpx.AsyncClient) -> None:
+    h = {"Authorization": f"Bearer {SERVICE}"}
+    # A question about something AquaTrace has no data for is declined with guidance, not guessed at.
+    r = await api.post("/api/v1/investigations?wait=true", headers=h,
+                       json={"question": "What's the weather like in the English Channel?", "window": "24h"})
+    d = r.json()["data"]
+    assert d["status"] == "unanswered" and "no data about weather" in d["report"]["reason"]
+    assert d["report"]["can_answer"] and d["report"]["suggestions"]
+    vague = (await api.post("/api/v1/investigations?wait=true", headers=h,
+                            json={"question": "Tell me something interesting", "window": "24h"})).json()["data"]
+    assert vague["status"] == "unanswered" and "did not match anything" in vague["report"]["reason"]
+    ok = (await api.post("/api/v1/investigations?wait=true", headers=h,
+                         json={"question": "Which ships are the fastest right now?", "window": "24h"})).json()["data"]
+    assert ok["status"] == "validated" and ok["report"]["scope"]["speed_now"]
+
+    a = (await api.get("/api/v1/agents/activity", headers=h)).json()["data"]
+    ids = [x["id"] for x in a["agents"]]
+    assert ids[0] == "orchestrator" and {"planner", "fleet", "validator", "reporting"} <= set(ids)
+    assert {(x["source"], x["target"]) for x in a["links"]} >= {("orchestrator", "planner"), ("orchestrator", "validator")}
+    assert a["events"] and a["events"][0]["id"] > a["events"][-1]["id"]  # newest first
+    fastest = next(r for r in a["runs"] if r["id"] == ok["id"])
+    assert fastest["status"] == "validated" and fastest["mode"] == "fleet" and fastest["working"] == []
+    assert [s["agent"] for s in fastest["steps"]][:2] == ["planner", "fleet"] and all(s["done"] for s in fastest["steps"])
+    planner = next(x for x in a["agents"] if x["id"] == "planner")
+    assert planner["stats"]["runs_24h"] >= 3 and planner["state"] == "idle"
+    assert a["totals"]["by_status_24h"].get("unanswered", 0) >= 2
+    assert {x["id"] for x in a["data_agents"]} >= {"producer", "writer", "ml"}
+    tok = (await api.post("/api/v1/auth/token", json={"username": "vee", "password": "viewer-password-9"})).json()
+    vh = {"Authorization": f"Bearer {tok['access_token']}"}
+    assert (await api.get("/api/v1/agents/activity", headers=vh)).status_code == 200
+    assert (await api.get("/api/v1/agents/activity")).status_code == 401

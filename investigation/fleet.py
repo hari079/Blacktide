@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import asdict, dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -77,11 +77,41 @@ INTENT_WORDS: dict[str, tuple[str, ...]] = {
     "anomalies": ("anomal", "alert", "warning", "incident", "flagged", "unusual", "odd behaviour", "odd behavior"),
     "traffic": ("busy", "busiest", "traffic", "active", "density", "present", "operating", "vessels in",
                 "ships in", "boats in"),
+    "speed": ("fastest", "quickest", "slowest", "highest speed", "top speed", "max speed", "maximum speed",
+              "lowest speed", "how fast", "knots", "speed of", "travelling at", "traveling at", "moving at"),
 }
+SLOW_WORDS = ("slowest", "lowest speed")
+# Topics AquaTrace has no data for: such questions are declined with the reason, never guessed at.
+NO_DATA: dict[str, tuple[str, ...]] = {
+    "weather or sea conditions": ("weather", "wind", "wave", "storm", "rain", "temperature", "forecast", "visibility"),
+    "fuel use or emissions": ("fuel", "emission", "co2", "carbon"),
+    "crew or people on board": ("crew", "captain", "sailor", "people on board", "persons on board", "onboard"),
+    "ship owners, operators or companies": ("owner", "owns", "who own", "owned by", "company", "operator",
+                                            "charterer", "manager"),
+    "what a ship is carrying": ("carrying", "cargo on board", "what cargo", "freight on board", "loaded with"),
+    "prices, rates or costs": ("price", "cost", "freight rate", "charter rate", "how much money"),
+    "sanctions or legal status": ("sanction", "blacklist", "embargo", "illegal", "legal status"),
+}
+# A question with no recognised topic gets an overview only if it asks for one.
+OVERVIEW_WORDS = ("what happened", "happening", "going on", "overview", "summary", "summarise", "summarize",
+                  "status", "situation", "anything", "update", "report", "news", "latest", "today")
+CAPABILITIES = [
+    "How busy an area is, and which types of ship are there",
+    "Warnings: ships going dark, impossible position jumps, meetings at sea, near-collisions, loitering, "
+    "identity changes, unusual speed and more",
+    "The highest-risk ships, by area or ship type",
+    "The fastest or slowest ships right now or over a period",
+    "Port arrivals, the busiest ports, or arrivals at a named port",
+    "Everything about one ship: give its MMSI, IMO or name in quotes",
+]
+SUGGESTIONS = ["Which ships are the fastest in the North Sea right now?", "How busy is the Mediterranean today?",
+               "Which tankers went dark this week?", "What are the riskiest ships near Singapore?",
+               "Port arrivals at Rotterdam in the last 6 hours"]
 # "How many ..." asks for a count of whatever else the question is about; alone it means traffic.
 COUNT_WORDS = ("how many", "number of", "count")
 FLEET_HINTS = ("which", "what ships", "what vessels", "any ship", "any vessel", "ships", "vessels", "boats",
-               "fleet", "area", "region", "top", "most", "all ")
+               "fleet", "area", "region", "top", "most", "all ", "fastest", "slowest", "highest", "lowest")
+NOW_PATTERN = r"\b(right now|now|currently|at the moment|at present)\b"
 WINDOW_PATTERNS = (("1h", r"\b(last|past|previous) hour\b|\b1 ?h(ou)?r?\b|\b60 min"),
                    ("6h", r"\b6 ?h(ou)?r?s?\b|\bsix hours\b"),
                    ("7d", r"\bweek\b|\b7 ?d(ay)?s?\b|\bseven days\b"),
@@ -104,6 +134,9 @@ class Scope:
     window: str = "24h"
     ports: list[dict[str, Any]] = field(default_factory=list)
     reading: list[str] = field(default_factory=list)  # how the planner read the question, shown to the user
+    speed_now: bool = False  # speed questions without a period look at the last 15 minutes
+    slowest: bool = False
+    unsupported: str | None = None  # why the question cannot be answered with grounded tools
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -151,9 +184,25 @@ def plan_words(q: str) -> dict[str, list[str]]:
 async def plan(conn: Conn, question: str | None, default_window: str) -> Scope:
     q = (question or "").lower()
     w = plan_words(q)
-    window = next((name for name, pat in WINDOW_PATTERNS if re.search(pat, q)), default_window)
+    named_window = next((name for name, pat in WINDOW_PATTERNS if re.search(pat, q)), None)
+    window = named_window or default_window
     s = Scope(regions=w["regions"], classes=w["classes"], anomaly_types=w["types"], intents=w["intents"],
               window=window)
+    if "speed" in s.intents:
+        s.slowest = _has(q, SLOW_WORDS)
+        s.speed_now = named_window is None or bool(re.search(NOW_PATTERN, q))
+    no_data = [topic for topic, words in NO_DATA.items() if _has(q, words)]
+    if no_data and not s.intents:
+        s.unsupported = (f"AquaTrace has no data about {' or '.join(no_data)}. It only knows what ships broadcast "
+                         "over AIS (position, speed, course, identity) and what its analytics derive from that.")
+        return s
+    if no_data:
+        s.reading.append(f"AquaTrace has no data about {' or '.join(no_data)}; that part of the question is left out.")
+    if not s.intents and not (s.regions or s.classes or _has(q, OVERVIEW_WORDS)):
+        s.unsupported = ("The question did not match anything AquaTrace can check, so it was not guessed at. "
+                         "Name an area, a type of ship, a ship (MMSI, IMO or name in quotes), or a topic such as "
+                         "warnings, risk, speed, traffic or port arrivals.")
+        return s
     if "ports" in s.intents and q:
         # A port named in the question, matched on whole words, longest names first.
         names = await rows(conn, "SELECT id, name, country FROM ports WHERE length(name) >= 4")
@@ -172,6 +221,9 @@ async def plan(conn: Conn, question: str | None, default_window: str) -> Scope:
         s.reading.append("Warnings about: " + ", ".join(t.replace("_", " ") for t in s.anomaly_types) + ".")
     if s.ports:
         s.reading.append("Port: " + ", ".join(p["name"] for p in s.ports) + ".")
+    if "speed" in s.intents:
+        s.reading.append("Speed: " + ("slowest moving ships" if s.slowest else "fastest ships") + ", "
+                         + ("latest reports (last 15 minutes)." if s.speed_now else f"over {window}."))
     if window != default_window:
         s.reading.append(f"Time: {window}, taken from the question.")
     return s
@@ -401,6 +453,57 @@ async def ports(conn: Conn, s: dict[str, Any], start: datetime, end: datetime) -
     return out
 
 
+MAX_PLAUSIBLE_KN = 50.0  # AIS speeds above this are almost always faulty reports
+NOW_SPAN = timedelta(minutes=15)
+SPEED_SCOPE = """
+    FROM vessel_positions vp LEFT JOIN vessels v ON v.mmsi = vp.mmsi
+    WHERE vp.event_time >= %s AND vp.event_time < %s AND vp.received_at < %s
+      AND vp.sog_knots IS NOT NULL AND vp.sog_knots <= %s AND NOT vp.suspect_jump AND vp.sog_knots >= %s
+      AND (cardinality(%s::text[]) = 0 OR vp.region = ANY(%s))
+      AND (cardinality(%s::text[]) = 0 OR v.vessel_class = ANY(%s))"""
+
+
+def speed_window(s: dict[str, Any], start: datetime, end: datetime) -> datetime:
+    return end - NOW_SPAN if s.get("speed_now") else start
+
+
+async def speed(conn: Conn, s: dict[str, Any], start: datetime, end: datetime) -> list[Draft]:
+    """Fastest (or slowest moving) ships by reported speed over ground. The ranking itself is a claim:
+    "no ship in scope reported more than X knots", re-counted by the validator."""
+    src = {"agent": "fleet", "tool": "speed", "method": f"AIS speed over ground; reports above "
+                                                        f"{MAX_PLAUSIBLE_KN:g} kn or flagged as jumps are excluded"}
+    regions, classes = s["regions"], s["classes"]
+    t0 = speed_window(s, start, end)
+    floor = 1.0 if s.get("slowest") else 0.0  # "slowest" means slowest of the ships under way
+    params = [t0, end, end, MAX_PLAUSIBLE_KN, floor, regions, regions, classes, classes]
+    base = {"type": "fleet_speed", "regions": regions, "classes": classes, "start": t0.isoformat(),
+            "end": end.isoformat(), "max_knots": MAX_PLAUSIBLE_KN, "min_knots": floor}
+    n = int((await rows(conn, f"SELECT count(DISTINCT vp.mmsi) AS n {SPEED_SCOPE}", params))[0]["n"])  # noqa: S608
+    moving = "moving " if s.get("slowest") else ""
+    out = [draft("count", f"{n} {moving}{scope_desc(s)} reported a usable speed in the window.", n,
+                 {**base, "mode": "vessels", "expected": n}, src, "speed")]
+    if not n:
+        return out
+    order = "ASC" if s.get("slowest") else "DESC"
+    top = await rows(conn, f"""
+        SELECT * FROM (SELECT DISTINCT ON (vp.mmsi) vp.mmsi, vp.event_time, vp.sog_knots, v.name, v.vessel_class
+                       {SPEED_SCOPE} ORDER BY vp.mmsi, vp.sog_knots {order}, vp.event_time DESC) x
+        ORDER BY x.sog_knots {order}, x.mmsi LIMIT 8""", params)  # noqa: S608
+    edge = float(top[0]["sog_knots"])
+    word = "below" if s.get("slowest") else "above"
+    out.append(draft("count", f"No {moving}{scope_desc(s, True)} reported a speed {word} {edge:g} knots in the window.",
+                     0, {**base, "mode": word, "threshold": edge, "expected": 0}, src, "speed"))
+    for r in top:
+        sog = float(r["sog_knots"])
+        who = f"{r['name'] or 'unnamed vessel'} (MMSI {r['mmsi']})"
+        out.append(draft("position", f"{who} reported {sog:g} knots at {fmt_t(r['event_time'])}.",
+                         {"mmsi": r["mmsi"], "name": r["name"], "knots": sog, "t": fmt_t(r["event_time"]),
+                          "vessel_class": r["vessel_class"]},
+                         {"type": "speed_fix", "mmsi": r["mmsi"], "t": r["event_time"].isoformat(), "knots": sog,
+                          "name": r["name"]}, src, "speed"))
+    return out
+
+
 async def assess(conn: Conn, s: dict[str, Any], start: datetime, end: datetime) -> dict[str, Any]:
     claims: list[Draft] = []
     facts: dict[str, Any] = {"analytics": {"anomalies": []}}
@@ -416,6 +519,8 @@ async def assess(conn: Conn, s: dict[str, Any], start: datetime, end: datetime) 
         claims += await risk(conn, s, end)
     if "ports" in s["intents"]:
         claims += await ports(conn, s, start, end)
+    if "speed" in s["intents"]:
+        claims += await speed(conn, s, start, end)
     return {"claims": claims, "facts": facts}
 
 
@@ -519,9 +624,47 @@ def fleet_plain(claims: list[dict[str, Any]], scope: dict[str, Any], window: str
             points.append({"group": "context", "tone": "info", "label": "Latest arrivals",
                            "text": " ".join(c["text"] for c in listed), "claim_ids": [c["id"] for c in listed]})
 
+    sp = by_tool.get("speed", [])
+    if sp:
+        n = sp[0]["value"]
+        listed = [c for c in sp if c["kind"] == "position"]
+        span = "in the last 15 minutes" if scope.get("speed_now") else f"in {when}"
+        if not listed:
+            head.append(f"No {scope_desc(scope)} reported a usable speed {span}. Receiver coverage there may be "
+                        "limited.")
+            head_ids.append(sp[0]["id"])
+        else:
+            first = listed[0]["value"]
+            who = first.get("name") or f"MMSI {first['mmsi']}"
+            kind = "slowest moving" if scope.get("slowest") else "fastest"
+            kn = first["knots"]
+            head.append(f"The {kind} of {n:,} {scope_desc(scope, n == 1)} reporting {span} was {who} at "
+                        f"{kn:g} knot{'' if kn == 1 else 's'} ({kn * 1.852:.0f} km/h).")
+            head_ids += [sp[0]["id"], sp[1]["id"], listed[0]["id"]]
+            points.append({"group": "context", "tone": "info",
+                           "label": "Slowest moving ships" if scope.get("slowest") else "Fastest ships",
+                           "text": "; ".join(f"{c['value'].get('name') or 'MMSI ' + str(c['value']['mmsi'])} "
+                                             f"{c['value']['knots']:g} kn" for c in listed) + ".",
+                           "claim_ids": [c["id"] for c in listed]})
+            points.append({"group": "context", "tone": "info", "label": "About these speeds",
+                           "text": "Speeds are what each ship reports over AIS (speed over ground). Reports above "
+                                   f"{MAX_PLAUSIBLE_KN:g} knots and positions flagged as impossible jumps are set "
+                                   "aside as faulty." + (" Ships slower than 1 knot count as stopped." if
+                                                         scope.get("slowest") else ""),
+                           "claim_ids": [sp[1]["id"]]})
+        terms.add("knots")
+
     block = {"mmsi": 0, "name": scope_desc(scope), "headline": " ".join(head) or "Nothing matched the question.",
              "headline_claim_ids": head_ids, "points": points}
     return {"vessels": [], "fleet": block, "glossary": [{"term": k, "meaning": GLOSSARY[k]} for k in GLOSSARY if k in terms],
             "method": "Plain-language rewrite of the verified claims by fixed templates; numbers are the claims' own "
                       "values. Counts that depend on a ship's current type or location may drift by up to 0.5% "
                       "while live data arrives; the validator re-counts them and records the difference."}
+
+
+def unanswered_report(question: str | None, scope: dict[str, Any]) -> dict[str, Any]:
+    """What the user sees when a question cannot be answered from grounded data: the reason, how the
+    question was read, what can be asked instead. Contains no facts, so there is nothing to validate."""
+    return {"kind": "unanswered", "title": "This question can't be answered from AquaTrace's data",
+            "question": question, "reason": scope["unsupported"], "reading": scope.get("reading") or [],
+            "can_answer": CAPABILITIES, "suggestions": SUGGESTIONS}

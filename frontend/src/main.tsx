@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider, useAuth } from "./auth";
 import Layout from "./Layout";
+import Agents from "./pages/Agents";
 import Anomalies from "./pages/Anomalies";
 import Investigations from "./pages/Investigations";
 import Landing from "./pages/Landing";
@@ -40,6 +41,7 @@ createRoot(document.getElementById("root")!).render(
               <Route path="anomalies" element={<Anomalies />} />
               <Route path="investigations" element={<Investigations />} />
               <Route path="investigations/:id" element={<Investigations />} />
+              <Route path="agents" element={<Agents />} />
               <Route path="models" element={<Models />} />
             </Route>
           </Routes>

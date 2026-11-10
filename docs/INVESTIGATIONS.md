@@ -12,6 +12,25 @@ Questions come in two kinds, and the orchestrator routes between them:
   dark near Hormuz today?", "How busy is the North Sea?", "Riskiest ferries near Singapore?",
   "Port arrivals at Rotterdam in the last 6 hours", "What happened today?"
 
+Questions that no grounded tool can check end with status `unanswered` instead of a guess: topics AquaTrace
+has no data for (weather, owners, crew, fuel, cargo carried, prices, sanctions), questions that match no topic
+("Tell me something interesting"), and plain names shared by several ships ("Is MAERSK risky?"). The report
+then holds the reason, how the question was read, what can be asked, and example questions; it contains no
+facts, so there is nothing to validate.
+
+Speed questions ("Which vessel is travelling with the highest knots right now?") list the fastest or slowest
+moving ships from the last 15 minutes, or over a period named in the question. The ranking is itself a claim,
+"no ship in scope reported more than X knots", re-counted by the validator, and each listed speed report is
+re-read. Reports above 50 knots and positions flagged as jumps are excluded as faulty.
+
+## Agents tab
+
+`GET /api/v1/agents/activity` (role viewer) feeds the Agents tab, refreshed every 2 s. It is built only from
+records the agents leave anyway: the signed messages in `audit_log`, the per-agent timings in each
+investigation's trace, and the data agents' runs (`analytics_runs`, `ingestion_status`, `window_metric`). The
+tab shows the pipeline with working agents lit, investigations in flight with their steps, each agent's role,
+tools, limits and 24-hour performance, the live message stream, and the eleven always-on data agents.
+
 ```http
 POST /api/v1/investigations?wait=true          (role analyst)
 {"question": "Did WATCHDOG show signs of spoofing or go dark?", "window": "24h"}

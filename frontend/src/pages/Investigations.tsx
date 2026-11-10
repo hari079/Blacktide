@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
 import { AlertTriangle, BadgeCheck, ChevronDown, CircleCheck, CircleSlash, Download, FileSearch, Info, Loader2, ShieldCheck, Sparkles } from "lucide-react";
-import { Fragment, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Fragment, useEffect, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, fmt, type Envelope, type S } from "../api";
 import { Card, CardHeader, Empty, ErrorBox, Segmented, Spinner } from "../ui";
 
@@ -94,10 +94,51 @@ function Narrative({ text }: { text: string }) {
   );
 }
 
+interface UnansweredReport { reason: string; reading: string[]; can_answer: string[]; suggestions: string[]; question: string | null }
+
+/** A question no grounded tool can check: say why, show how it was read, and what can be asked instead. */
+function Unanswered({ inv }: { inv: Inv }) {
+  const nav = useNavigate();
+  const r = (inv.report ?? {}) as unknown as Partial<UnansweredReport>;
+  return (
+    <div className="space-y-5">
+      <div className="flex items-start gap-3 border border-warning/30 bg-warning/5 p-4">
+        <CircleSlash size={18} className="mt-0.5 shrink-0 text-warning" />
+        <div>
+          <div className="text-[15px] font-medium text-ink">This question can't be answered from AquaTrace's data</div>
+          <p className="mt-1 text-[13.5px] leading-relaxed text-ink-2">{r.reason ?? inv.error}</p>
+          {r.reading && r.reading.length > 0 && <p className="mt-2 text-[12.5px] text-ink-3">{r.reading.join(" ")}</p>}
+        </div>
+      </div>
+      {inv.question && <div className="bg-panel-2 px-4 py-3 text-sm italic text-ink-2">“{inv.question}”</div>}
+      {r.can_answer && (
+        <div>
+          <div className="label mb-2">What you can ask</div>
+          <ul className="grid gap-1.5 sm:grid-cols-2">
+            {r.can_answer.map((c) => <li key={c} className="flex gap-2 border border-line bg-panel-2 px-3 py-2 text-[13px] text-ink-2"><CircleCheck size={14} className="mt-0.5 shrink-0 text-good" />{c}</li>)}
+          </ul>
+        </div>
+      )}
+      {r.suggestions && (
+        <div>
+          <div className="label mb-2">Try one of these</div>
+          <div className="flex flex-wrap gap-1.5">
+            {r.suggestions.map((s) => (
+              <button key={s} className="chip normal-case tracking-normal" onClick={() => nav(`/investigations?q=${encodeURIComponent(s)}`)}>{s}</button>
+            ))}
+          </div>
+        </div>
+      )}
+      <p className="text-[11.5px] text-ink-3">Nothing was guessed: AquaTrace only answers with facts it can re-check in its database.</p>
+    </div>
+  );
+}
+
 function ReportView({ inv }: { inv: Inv }) {
   const [pdfBusy, setPdfBusy] = useState(false);
   if (inv.status === "running") return <Spinner label="Agents are working: data quality, analytics, route intelligence, validation…" />;
   if (inv.status === "failed") return <ErrorBox error={inv.error ?? "Investigation failed"} />;
+  if (inv.status === "unanswered") return <Unanswered inv={inv} />;
   if (inv.status === "blocked" || !inv.report) {
     return (
       <div className="space-y-3">
@@ -195,7 +236,12 @@ export default function Investigations() {
   const { id } = useParams();
   const nav = useNavigate();
   const qc = useQueryClient();
-  const [question, setQuestion] = useState("");
+  const [params, setParams] = useSearchParams();
+  const [question, setQuestion] = useState(params.get("q") ?? "");
+  useEffect(() => {  // a suggested question (?q=...) fills the box
+    const q = params.get("q");
+    if (q) { setQuestion(q); setParams({}, { replace: true }); }
+  }, [params, setParams]);
   const [mmsi, setMmsi] = useState("");
   const [window, setWindow] = useState<"6h" | "24h" | "7d">("24h");
   const list = useQuery({ queryKey: ["investigations"], queryFn: () => api<Envelope<Inv[]>>("/investigations", { query: { limit: 30 } }) });
@@ -245,7 +291,7 @@ export default function Investigations() {
                 <Link key={i.id} to={`/investigations/${i.id}`} className={clsx("block rounded-2xl px-3 py-2 text-sm hover:bg-brand-50/60", i.id === id && "bg-brand-50")}>
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate">{i.question ?? `MMSI ${i.mmsi?.join(", ")}`}</span>
-                    <span className={clsx("shrink-0 text-[11px] font-semibold capitalize", i.status === "validated" ? "text-good" : i.status === "running" ? "text-brand-600" : "text-critical")}>{i.status}</span>
+                    <span className={clsx("shrink-0 text-[11px] font-semibold capitalize", i.status === "validated" ? "text-good" : i.status === "running" ? "text-ink-2" : i.status === "unanswered" ? "text-warning" : "text-critical")}>{i.status}</span>
                   </div>
                   <div className="text-[11px] text-ink-3">{fmt.ago(i.created_at)} · {i.created_by}</div>
                 </Link>

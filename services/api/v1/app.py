@@ -11,7 +11,18 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from services.api.v1 import auth, fleet, health, investigations, misc, ml, places, stream, vessels
+from services.api.v1 import (
+    agents,
+    auth,
+    fleet,
+    health,
+    investigations,
+    misc,
+    ml,
+    places,
+    stream,
+    vessels,
+)
 from services.api.v1.config import get_api_settings
 from services.api.v1.db import close_pool, open_pool
 from services.realtime.bus import get_bus
@@ -22,7 +33,7 @@ from ship_analytics.logging import get_correlation_id
 
 V1_PREFIX = "/api/v1"
 ROUTERS = (health.router, auth.router, ml.router, vessels.router, fleet.router, places.router, misc.router, misc.assets,
-           stream.router, investigations.router)
+           stream.router, investigations.router, agents.router)
 
 _CODES = {400: "bad_request", 401: "unauthorized", 403: "forbidden", 404: "not_found", 422: "invalid_request",
           429: "rate_limited", 501: "not_implemented", 503: "unavailable"}

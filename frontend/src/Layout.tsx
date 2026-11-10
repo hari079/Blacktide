@@ -9,7 +9,7 @@ import { Logo } from "./ui";
 
 const TABS = [
   { to: "/", label: "Command" }, { to: "/map", label: "Live Map" }, { to: "/vessels", label: "Vessels" },
-  { to: "/anomalies", label: "Anomalies" }, { to: "/investigations", label: "Investigations" }, { to: "/models", label: "Models" },
+  { to: "/anomalies", label: "Anomalies" }, { to: "/investigations", label: "Investigations" }, { to: "/agents", label: "Agents" }, { to: "/models", label: "Models" },
 ];
 
 export type Window = "1h" | "6h" | "24h";

@@ -151,6 +151,13 @@ async def verify_claim(conn: Conn, c: Claim, cache: dict[Any, Any]) -> dict[str,
             val = res.get(metric)
             found = len(val) if isinstance(val, list) else val
         ok = _close(found, spec["value"])
+    elif t == "speed_fix":
+        r = await _one(conn, """SELECT sog_knots FROM vessel_positions WHERE mmsi = %s AND event_time = %s
+                                AND sog_knots IS NOT NULL AND NOT suspect_jump""", (spec["mmsi"], _t(spec["t"])))
+        found = None if r is None else float(r["sog_knots"])
+        ok = found is not None and _close(found, spec["knots"])
+        if ok and "name" in spec:
+            ok, found = await _name_ok(conn, spec, found)
     elif t == "lane_recompute":
         from models import registry
         from models.lanes import LaneModel
@@ -260,6 +267,27 @@ async def _fleet_risk(conn: Conn, spec: dict[str, Any]) -> int:
     return int(r["n"]) if r else -1
 
 
+async def _fleet_speed(conn: Conn, spec: dict[str, Any]) -> int:
+    """'vessels': ships with a usable speed report; 'above'/'below': reports beyond the claimed extreme."""
+    end = _t(spec["end"])
+    what = "count(DISTINCT p.mmsi)" if spec["mode"] == "vessels" else "count(*)"
+    sql = [f"SELECT {what} AS n FROM vessel_positions p",
+           "WHERE p.event_time >= %s AND p.event_time < %s AND p.received_at < %s AND p.sog_knots IS NOT NULL",
+           "AND NOT p.suspect_jump AND p.sog_knots <= %s AND p.sog_knots >= %s"]
+    params: list[Any] = [_t(spec["start"]), end, end, spec["max_knots"], spec["min_knots"]]
+    if spec["mode"] in ("above", "below"):
+        sql.append("AND p.sog_knots > %s" if spec["mode"] == "above" else "AND p.sog_knots < %s")
+        params.append(spec["threshold"])
+    if spec.get("regions"):
+        sql.append("AND p.region = ANY(%s)")
+        params.append(spec["regions"])
+    if spec.get("classes"):
+        sql.append("AND p.mmsi IN (SELECT mmsi FROM vessels WHERE vessel_class = ANY(%s))")
+        params.append(spec["classes"])
+    r = await _one(conn, " ".join(sql), params)
+    return int(r["n"]) if r else -1
+
+
 async def _fleet_port_calls(conn: Conn, spec: dict[str, Any]) -> int | dict[str, Any]:
     sql = ["SELECT count(*) AS n FROM port_calls c JOIN ports p ON p.id = c.port_id",
            "WHERE c.arrival >= %s AND c.arrival < %s"]
@@ -284,7 +312,8 @@ async def _fleet_port_calls(conn: Conn, spec: dict[str, Any]) -> int | dict[str,
 
 
 FLEET_CHECKS = {"fleet_vessel_count": _fleet_vessels, "fleet_anomaly_count": _fleet_anomalies,
-                "fleet_risk_count": _fleet_risk, "fleet_port_call_count": _fleet_port_calls}
+                "fleet_risk_count": _fleet_risk, "fleet_port_call_count": _fleet_port_calls,
+                "fleet_speed": _fleet_speed}
 
 
 async def validate(conn: Conn, claims: list[Claim]) -> dict[str, Any]:

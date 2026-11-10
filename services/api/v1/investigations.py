@@ -39,7 +39,7 @@ class InvestigationIn(BaseModel):
 
 class InvestigationOut(BaseModel):
     id: str
-    status: Literal["running", "validated", "blocked", "failed"]
+    status: Literal["running", "validated", "blocked", "failed", "unanswered"]
     created_by: str
     question: str | None
     mmsi: list[int] | None
@@ -47,13 +47,14 @@ class InvestigationOut(BaseModel):
     created_at: str
     completed_at: str | None
     error: str | None
-    report: dict[str, Any] | None = Field(description="Released only when every claim was verified")
+    report: dict[str, Any] | None = Field(description="Released only when every claim was verified, or (status unanswered) guidance on what can be asked")
     validation: dict[str, Any] | None
     trace: list[dict[str, Any]]
 
 
 def _out(r: dict[str, Any]) -> InvestigationOut:
     validated = r["status"] == "validated"
+    released = r["status"] in ("validated", "unanswered")  # an unanswered report holds guidance, no facts
     validation = r["validation"]
     if validation and not validated:
         validation = {k: validation[k] for k in ("status", "counts", "blocking", "method") if k in validation}
@@ -61,7 +62,7 @@ def _out(r: dict[str, Any]) -> InvestigationOut:
         id=str(r["id"]), status=r["status"], created_by=r["created_by"], question=r["question"], mmsi=r["mmsi"],
         window=r["window_name"], created_at=r["created_at"].isoformat(),
         completed_at=r["completed_at"].isoformat() if r["completed_at"] else None, error=r["error"],
-        report=r["report"] if validated else None, validation=validation, trace=r["trace"] or [])
+        report=r["report"] if released else None, validation=validation, trace=r["trace"] or [])
 
 
 async def _execute(inv_id: str, body: InvestigationIn) -> None:

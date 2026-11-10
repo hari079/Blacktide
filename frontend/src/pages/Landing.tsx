@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
-import { ArrowRight, ArrowUpRight, Brain, Cable, Database, GitBranch, Loader2, Radar as RadarIcon, Route, ScanSearch, ShieldCheck, Waves } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Ban, Bot, Brain, Cable, Database, Fingerprint, GitBranch, Loader2, Radar as RadarIcon, Route, ScanSearch, ShieldCheck, Waves } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, fmt, type S } from "../api";
@@ -158,7 +158,7 @@ const CAPABILITIES = [
   { n: "1.2", icon: ScanSearch, title: "Explainable anomaly detection", text: "Fifteen rule detectors and an Isolation Forest flag collisions, dark periods, spoofed jumps and rendezvous, each with the evidence behind it." },
   { n: "1.3", icon: Route, title: "Trajectory forecasting", text: "Transformer and LSTM models forecast positions up to an hour ahead, with calibrated uncertainty cones, and are only served after beating Kalman." },
   { n: "1.4", icon: GitBranch, title: "Learned shipping lanes", text: "HDBSCAN learns lanes and their direction from real traffic, so off-lane and wrong-way movement stands out." },
-  { n: "1.5", icon: Brain, title: "Grounded investigations", text: "Agents answer questions in plain language, and an independent validator re-checks every statement against the database before release." },
+  { n: "1.5", icon: Brain, title: "Multi-agent investigations", text: "Ten cooperating agents answer questions about one ship or a whole sea area in plain language, and an independent validator re-checks every statement before release." },
   { n: "1.6", icon: Database, title: "Replayable data backbone", text: "Raw frames stay in Kafka for three days, and Spark computes rolling five-minute fleet metrics alongside the live path." },
 ];
 
@@ -179,6 +179,53 @@ function Glyph({ k }: { k: number }) {
 
 const PIPELINE = ["AISStream", "Producer", "Kafka ais.raw", "Writer", "TimescaleDB", "API · WebSocket"];
 
+// The agent picture on the landing page: a question travelling through the agents.
+const AGENT_NODES: [string, number, number][] = [
+  ["Question", 40, 110], ["Orchestrator", 175, 110], ["Planner", 320, 45], ["Fleet", 455, 45],
+  ["Data quality", 390, 110], ["Analytics", 390, 160], ["Route intel.", 390, 210],
+  ["Investigation", 600, 110], ["Explainability", 730, 110], ["Validator", 860, 110], ["Answer", 980, 110],
+];
+const AGENT_PATHS = [
+  "M40 110 H175 C 240 110, 250 45, 320 45 H455 C 530 45, 540 110, 600 110 H980",
+  "M40 110 H175 C 280 110, 300 160, 390 160 C 490 160, 520 110, 600 110 H980",
+];
+const AGENT_POINTS = [
+  { icon: Bot, title: "Ten specialised agents", text: "An orchestrator routes each question to a fleet lane or a ship lane, where specialists gather traffic, warnings, risk, speeds, movement and port calls." },
+  { icon: Fingerprint, title: "Zero trust between agents", text: "Every message is signed with a per-agent key and checked against an allow-list, with replay protection and a hash-chained audit log." },
+  { icon: ShieldCheck, title: "Nothing unverified is released", text: "An independent validator re-runs every claim with its own queries. A single mismatch withholds the whole report." },
+  { icon: Ban, title: "Honest about limits", text: "Questions no tool can check, such as weather or ship owners, are declined with the reason and suggestions, never guessed." },
+];
+
+function AgentFlow() {
+  return (
+    <svg viewBox="0 0 1020 240" className="h-auto w-full" role="img" aria-label="A question passing through the agents">
+      {AGENT_PATHS.map((d, i) => (
+        <g key={i}>
+          <path d={d} fill="none" stroke="#34343c" strokeWidth="1" />
+          <path d={d} fill="none" stroke="#ededef" strokeWidth="1.2" className="flow-line" opacity={0.55} />
+          <circle r="3.5" fill="#ededef">
+            <animateMotion dur={`${5 + i * 1.3}s`} repeatCount="indefinite" path={d} begin={`${i * 1.6}s`} />
+          </circle>
+        </g>
+      ))}
+      <path d="M175 110 C 280 110, 300 210, 390 210 C 490 210, 520 110, 600 110" fill="none" stroke="#34343c" strokeWidth="1" />
+      <path d="M175 110 H390 H600" fill="none" stroke="#34343c" strokeWidth="1" />
+      {AGENT_NODES.map(([label, x, y], i) => {
+        const edge = i === 0 || i === AGENT_NODES.length - 1;
+        const w = edge ? 76 : 104;
+        return (
+          <g key={label} transform={`translate(${x - w / 2} ${y - 15})`}>
+            <rect width={w} height={30} fill={edge ? "#ededef" : "#0f0f12"} stroke={label === "Validator" ? "#22c55e" : "#34343c"} />
+            <text x={w / 2} y={19.5} textAnchor="middle" className={edge ? "fill-[#08080a] text-[11.5px] font-medium" : "fill-[#ededef] text-[11.5px]"}>{label}</text>
+          </g>
+        );
+      })}
+      <text x={320} y={20} className="fill-[#71717a] font-mono text-[9.5px] uppercase tracking-[0.14em]">fleet questions</text>
+      <text x={340} y={238} className="fill-[#71717a] font-mono text-[9.5px] uppercase tracking-[0.14em]">ship questions</text>
+    </svg>
+  );
+}
+
 export default function Landing() {
   const { user } = useAuth();
   return (
@@ -187,7 +234,7 @@ export default function Landing() {
         <div className="mx-auto flex max-w-[1280px] items-center gap-6 px-5 py-3.5">
           <a href="#top" className="flex items-center gap-2.5 text-ink"><Logo size={22} /><span className="text-[15px] font-medium tracking-tight">Blacktide</span></a>
           <nav className="hidden gap-1 md:flex">
-            {[["#live", "Live"], ["#capabilities", "Capabilities"], ["#pipeline", "Pipeline"]].map(([h, l]) => <a key={h} href={h} className="pill pill-idle">{l}</a>)}
+            {[["#live", "Live"], ["#capabilities", "Capabilities"], ["#agents", "Agents"], ["#pipeline", "Pipeline"]].map(([h, l]) => <a key={h} href={h} className="pill pill-idle">{l}</a>)}
           </nav>
           <div className="ml-auto flex items-center gap-2">
             <a href="#signin" className="btn-ghost !py-1.5">Sign in</a>
@@ -211,7 +258,7 @@ export default function Landing() {
               <a href="#live" className="btn-ghost">See the live feed</a>
             </div>
             <div className="mt-12 grid max-w-lg grid-cols-3 border-t border-line pt-5">
-              {[["15", "AIS regions"], ["5", "Kafka topics"], ["8", "gated models"]].map(([n, l]) => (
+              {[["15", "AIS regions"], ["21", "cooperating agents"], ["8", "gated models"]].map(([n, l]) => (
                 <div key={l}><div className="num display text-[30px]">{n}</div><div className="label mt-1">{l}</div></div>
               ))}
             </div>
@@ -254,6 +301,36 @@ export default function Landing() {
                 <h3 className="mt-4 text-[17px] font-medium tracking-tight">{c.title}</h3>
                 <p className="mt-2 text-[13px] leading-relaxed text-ink-3">{c.text}</p>
                 <div className="mt-6 opacity-70 transition-opacity group-hover:opacity-100"><Glyph k={k} /></div>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        <section id="agents" className="py-14">
+          <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <div className="label mb-3 flex items-center gap-2"><span className="h-px w-6 bg-ink-3" />Multi-agent investigations</div>
+              <h2 className="display text-[36px] leading-tight sm:text-[44px]">Ask anything about the sea.<br /><span className="text-ink-3">Agents answer, a validator checks.</span></h2>
+            </div>
+            <p className="max-w-sm text-[13.5px] leading-relaxed text-ink-3">
+              Ten investigation agents work together on each question, fed by eleven always-on data agents.
+              Watch every agent and every signed message live in the Agents tab.
+            </p>
+          </div>
+          <div className="glass frame p-6">
+            <AgentFlow />
+            <div className="mt-6 flex flex-wrap gap-1.5">
+              {["Which ships are the fastest right now?", "How busy is the North Sea?", "Riskiest tankers in the Mediterranean?", "Did 'WATCHDOG' go dark?"].map((q) => (
+                <span key={q} className="chip normal-case tracking-normal">“{q}”</span>
+              ))}
+            </div>
+          </div>
+          <div className="mt-px grid gap-px border border-t-0 border-line bg-line sm:grid-cols-2 lg:grid-cols-4">
+            {AGENT_POINTS.map((p) => (
+              <article key={p.title} className="group frame bg-panel p-6 transition-colors hover:bg-panel-2">
+                <p.icon size={16} className="text-ink-3 transition-colors group-hover:text-ink" />
+                <h3 className="mt-4 text-[16px] font-medium tracking-tight">{p.title}</h3>
+                <p className="mt-2 text-[13px] leading-relaxed text-ink-3">{p.text}</p>
               </article>
             ))}
           </div>

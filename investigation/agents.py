@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
@@ -329,6 +330,9 @@ def route(question: str | None, mmsi: list[int] | None) -> str:
 async def _fleet_investigation(rt: Runtime, question: str | None, window: str, end: datetime,
                                near_names: list[str] | None = None) -> dict[str, Any]:
     scope = await rt.request("planner", "plan", {"question": question, "window": window})
+    if scope.get("unsupported"):  # say so plainly instead of answering a different question
+        return {"status": "unanswered", "report": fleet.unanswered_report(question, scope), "trace": rt.trace,
+                "mmsi": [], "error": scope["unsupported"]}
     if near_names:
         scope["reading"].append("No ship matched the question by name; if you meant one, put its name in quotes "
                                 "or give its MMSI. Close names: " + ", ".join(near_names) + ".")
@@ -370,8 +374,16 @@ async def run_investigation(dsn: str, investigation_id: str, question: str | Non
             if named:
                 return {"status": "failed", "error": "could not identify the vessel(s): give an MMSI or IMO"
                         + (f"; candidates: {target['ambiguous']}" if target["ambiguous"] else ""), "trace": rt.trace}
-            # No ship was named clearly: answer for the whole fleet, and say which ship names came close.
-            near = [f"{n} (MMSI {m})" for m, n in target["ambiguous"][:5]]
+            # Ships whose name shares a whole word (4+ letters) with the question: "MAERSK" -> MAERSK SKARSTIND, ...
+            words = set(re.findall(r"[A-Z0-9]{4,}", q.upper()))
+            near = [f"{n} (MMSI {m})" for m, n in target["ambiguous"]
+                    if words & set(re.findall(r"[A-Z0-9]{4,}", str(n).upper()))][:8]
+            if near and not fleet.is_fleet_question(q):  # a ship was meant, but which one is unclear: ask
+                reason = ("Several ships have a name like the one in the question, so it is unclear which one you "
+                          "mean: " + ", ".join(near) + ". Ask again with its MMSI, or its full name in quotes.")
+                return {"status": "unanswered", "trace": rt.trace, "mmsi": [], "error": reason,
+                        "report": fleet.unanswered_report(question, {"unsupported": reason, "reading": []})}
+            # No ship was named: answer for the whole fleet, and say which ship names came close.
             return await _fleet_investigation(rt, question, window, end, near)
         start = end - timedelta(seconds=SPANS[window])
         vessels = []
