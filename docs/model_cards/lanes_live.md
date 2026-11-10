@@ -1,13 +1,13 @@
-# Model card: lanes_live 20261105-031343
+# Model card: lanes_live 20261110-081928
 
 * **Task:** traffic lane learning and deviation-from-lane scoring
 * **Algorithm:** HDBSCAN(min_cluster_size=40) on (x_km, y_km, 3 km x cos/sin COG) of moving fixes
-* **Created:** 2026-11-05T03:13:43.731255+00:00
+* **Created:** 2026-11-10T08:19:28.508607+00:00
 * **Promoted:** True
 
 ## Gate
 
-`auroc (off-lane + wrong-way synthetic vs normal test fixes)`: model 0.668 vs baseline 0.6393. Rule: model > nearest-training-fix density baseline. **PASSED**
+`auroc (off-lane + wrong-way synthetic vs normal test fixes)`: model 0.6538 vs baseline 0.6478. Rule: model > nearest-training-fix density baseline. **PASSED**
 
 ## Data
 
@@ -16,24 +16,24 @@
   "source": "live AISStream (vessel_positions)",
   "split": {
     "train": [
-      "2026-11-04T18:16:35.021838+00:00",
-      "2026-11-04T23:38:50.676464+00:00"
+      "2026-11-09T13:41:38.166564+00:00",
+      "2026-11-10T00:51:34.914641+00:00"
     ],
     "calib": [
-      "2026-11-04T23:38:50.676464+00:00",
-      "2026-11-05T01:26:15.894673+00:00"
+      "2026-11-10T00:51:34.914641+00:00",
+      "2026-11-10T04:34:53.830666+00:00"
     ],
     "test": [
-      "2026-11-05T01:26:15.894673+00:00",
-      "2026-11-05T03:13:41.112882+00:00"
+      "2026-11-10T04:34:53.830666+00:00",
+      "2026-11-10T08:18:12.746692+00:00"
     ]
   },
-  "hours": 9.0,
-  "train_points": 6881,
-  "lanes": 34,
+  "hours": 18.6,
+  "train_points": 116230,
+  "lanes": 151,
   "coverage_center": [
-    50.375,
-    0.141
+    51.817,
+    4.983
   ]
 }
 ```
@@ -43,24 +43,24 @@
 ```json
 {
   "model": {
-    "auroc": 0.668,
-    "auprc": 0.7468,
-    "precision": 0.0,
-    "recall": 0.0,
-    "f1": 0.0,
-    "false_positive_rate": 0.0
+    "auroc": 0.6538,
+    "auprc": 0.7407,
+    "precision": 0.7119,
+    "recall": 0.0072,
+    "f1": 0.0142,
+    "false_positive_rate": 0.0058
   },
   "per_scenario_auroc": {
     "offset_4km": {
-      "model": 0.7275,
-      "density_baseline": 0.7787
+      "model": 0.7583,
+      "density_baseline": 0.7957
     },
     "wrong_way": {
-      "model": 0.6085,
+      "model": 0.5493,
       "density_baseline": 0.5
     }
   },
-  "covered_fraction": 0.9487
+  "covered_fraction": 0.9789
 }
 ```
 
@@ -70,12 +70,12 @@
 {
   "name": "distance to nearest training fix (any direction)",
   "metrics": {
-    "auroc": 0.6393,
-    "auprc": 0.7406,
-    "precision": 0.6667,
-    "recall": 0.027,
-    "f1": 0.0519,
-    "false_positive_rate": 0.027
+    "auroc": 0.6478,
+    "auprc": 0.7469,
+    "precision": 0.6809,
+    "recall": 0.0109,
+    "f1": 0.0215,
+    "false_positive_rate": 0.0102
   }
 }
 ```

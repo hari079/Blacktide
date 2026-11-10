@@ -105,7 +105,10 @@ run, so compare the two runs by their margin over Kalman on the same samples, no
   measured yet. `models.train` accepts day ranges (`--train 2026-10-01:2026-10-21`); see docs/DATASETS.md.
 * Synthetic scenarios are simplified. AUPRC is computed against "normal" test windows that may contain real,
   unlabelled anomalies, so precision is a lower bound.
-* `lanes_live` was trained on 9 h of AISStream data and should be retrained as history accumulates
-  (`python -m models.train ... --live-lanes --only lanes`).
+* `lanes_live` (20261110-081928) was trained on 18.6 h of AISStream data from all regions: 151 lanes in 12 of
+  the 15 regions (none yet in the Red Sea, Hormuz or west India, where AISStream has little receiver
+  coverage). Spreading the data thinned the English Channel from 33 lanes to 13. Retrain as history
+  accumulates, with `--live-hours` set to the span of clean live data:
+  `python -m models.train --dsn <url> --train ... --calib ... --test ... --only lanes --live-lanes --live-hours 72`.
 * The risk weights are expert-set. Rule signals were 0 on the DMA calibration windows, so the thresholds
   reflect model signals only.

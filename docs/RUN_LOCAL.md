@@ -106,6 +106,46 @@ Create a user or reset a password. Roles are `viewer`, `analyst` and `admin`.
 docker compose exec -e DEV_PW=choose-a-password api python -m services.api.v1.auth create-user analyst --role analyst --password-env DEV_PW
 ```
 
+## Data retention
+
+Raw positions are compressed after 7 days and dropped after `POSITION_RETENTION_DAYS` (default 90) in `.env`. Set it to 0 to keep everything, or to 8 or more. The `migrate` service re-applies the setting on every start, so after changing it run:
+
+```bash
+docker compose up -d migrate
+```
+
+The hourly and per-minute traffic-density aggregates are not dropped, so long-term traffic history survives. Rejected messages are kept for 30 days.
+
+## Backups
+
+Git holds the code, but not the database, the trained models (`artifacts/`) or the reference data (`data/reference/`). Back them up with the stack running:
+
+```bash
+uv run python -m scripts.backup --dest D:/blacktide-backups
+```
+
+Each run writes a timestamped folder with `ship.dump` (a consistent `pg_dump` of the live database), `artifacts.zip`, `reference.zip` and a `manifest.json` of SHA-256 checksums, and keeps the newest 5 (`--keep`). Without `--dest` it writes to `backups/` in the project, which protects against mistakes but not against losing the disk. `--with-training-data` also adds `data/processed/`, which can instead be downloaded again.
+
+TimescaleDB needs its pre- and post-restore steps around `pg_restore`. Restore into a new database first, check it, then point the stack at it or rename it. These commands were tested against a real backup:
+
+```bash
+docker compose exec -T postgres psql -U ship -d postgres -c "CREATE DATABASE ship_restored"
+```
+
+```bash
+docker compose exec -T postgres psql -U ship -d ship_restored -c "CREATE EXTENSION IF NOT EXISTS timescaledb" -c "SELECT timescaledb_pre_restore()"
+```
+
+```bash
+docker compose exec -T postgres pg_restore -U ship -d ship_restored --no-owner < backups/<timestamp>/ship.dump
+```
+
+```bash
+docker compose exec -T postgres psql -U ship -d ship_restored -c "SELECT timescaledb_post_restore()"
+```
+
+Unzip `artifacts.zip` and `reference.zip` in the project folder to restore the models and reference data.
+
 ## Tests
 
 Run these with the project's virtual environment active. `ship_test` is a throwaway database, so use your own password in the URL.

@@ -235,7 +235,7 @@ def _train_lane_family(a: argparse.Namespace, all_grids: dict[str, list[Grid]], 
 
     if a.live_lanes:
         now = datetime.now(UTC)
-        live = load_db(a.dsn, now - timedelta(hours=24), now)
+        live = load_db(a.dsn, now - timedelta(hours=a.live_hours), now)
         if len(live):
             t_min, t_max = live["t"].min().to_pydatetime(), live["t"].max().to_pydatetime()
             span = t_max - t_min
@@ -480,6 +480,7 @@ def main() -> None:
     ap.add_argument("--epochs", type=int, default=30)
     ap.add_argument("--stride", type=int, default=5, help="minutes between trajectory samples")
     ap.add_argument("--live-lanes", action="store_true")
+    ap.add_argument("--live-hours", type=float, default=24, help="hours of live history for lanes_live")
     ap.add_argument("--no-promote", action="store_true")
     ap.add_argument("--only", choices=["lanes", "trajectory"], help="retrain a single model family")
     a = ap.parse_args()

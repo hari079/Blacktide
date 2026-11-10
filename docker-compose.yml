@@ -75,10 +75,12 @@ services:
 
   migrate:
     <<: *app
-    command: alembic upgrade head
+    # Schema migrations, then the raw-position retention policy (re-applied on every start).
+    command: ["sh", "-c", "alembic upgrade head && python -m ship_analytics.retention"]
     restart: "no"
     environment:
       <<: *env
+      POSITION_RETENTION_DAYS: ${POSITION_RETENTION_DAYS:-90}
       DATABASE_URL: postgresql://ship:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/ship
     depends_on:
       postgres:
