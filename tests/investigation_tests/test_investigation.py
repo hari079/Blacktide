@@ -126,10 +126,12 @@ def seeded() -> None:
                                cog_degrees, msg_type, suspect_jump, region, source)
                            VALUES (%s, %s, %s, %s, %s, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography, %s, %s,
                                    'PositionReport', %s, 'english_channel', 'aisstream')""", rows)
-    sql("""INSERT INTO anomalies (mmsi, type, severity, score, window_start, window_end, evidence, method)
-           VALUES (%s, 'position_jump', 'high', 0.9, %s, %s,
+    # detected_at in the past: fleet counts exclude findings detected after the (second-rounded) window end,
+    # and a fast run can start the investigation within the same second as this insert.
+    sql("""INSERT INTO anomalies (mmsi, type, severity, score, window_start, window_end, detected_at, evidence, method)
+           VALUES (%s, 'position_jump', 'high', 0.9, %s, %s, %s,
                    '{"summary": "Moved 16 nm in 0.5 min", "rule": "implied speed > 60 kn"}', 'rule.position_jump.v1')""",
-        V, now - timedelta(minutes=46), now - timedelta(minutes=45))
+        V, now - timedelta(minutes=46), now - timedelta(minutes=45), now - timedelta(minutes=44))
     sql("""INSERT INTO vessel_static_history (mmsi, observed_at, received_at, msg_type, name, destination)
            VALUES (%s, %s, %s, 'ShipStaticData', 'NORTHERN TEST', 'ROTTERDAM')""",
         V, now - timedelta(minutes=30), now - timedelta(minutes=30))
