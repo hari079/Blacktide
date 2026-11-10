@@ -363,6 +363,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/investigations/{investigation_id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Direct natural-language answer from a local LLM, written only from verified claims */
+        post: operations["ai_answer_api_v1_investigations__investigation_id__answer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/investigations/{investigation_id}/export": {
         parameters: {
             query?: never;
@@ -742,6 +759,43 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AIAnswer */
+        AIAnswer: {
+            /**
+             * Attempts
+             * @default []
+             */
+            attempts: {
+                [key: string]: unknown;
+            }[];
+            /** Cited */
+            cited: string[];
+            /**
+             * Fallback
+             * @description When the model's wording is not released: the verified template answer, {text, cited}
+             */
+            fallback?: {
+                [key: string]: unknown;
+            } | null;
+            /** Model */
+            model: string | null;
+            /** Ms */
+            ms?: number | null;
+            /** Question */
+            question: string | null;
+            /** Reason */
+            reason: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "grounded" | "withheld" | "unavailable";
+            /**
+             * Text
+             * @description Direct answer with [Cn] citations; only when status is grounded
+             */
+            text: string | null;
+        };
         /** ActiveVessels */
         ActiveVessels: {
             /** Last 15 Min */
@@ -1315,6 +1369,11 @@ export interface components {
              * Format: date-time
              */
             start: string;
+        };
+        /** Envelope[AIAnswer] */
+        Envelope_AIAnswer_: {
+            data: components["schemas"]["AIAnswer"];
+            meta: components["schemas"]["services__api__v1__common__Meta"];
         };
         /** Envelope[AgentActivity] */
         Envelope_AgentActivity_: {
@@ -3658,6 +3717,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Envelope_InvestigationOut_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ai_answer_api_v1_investigations__investigation_id__answer_post: {
+        parameters: {
+            query?: {
+                /** @description write a new answer even if one is stored */
+                refresh?: boolean;
+            };
+            header?: never;
+            path: {
+                investigation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_AIAnswer_"];
                 };
             };
             /** @description Validation Error */

@@ -276,7 +276,8 @@ async def _fleet_speed(conn: Conn, spec: dict[str, Any]) -> int:
            "AND NOT p.suspect_jump AND p.sog_knots <= %s AND p.sog_knots >= %s"]
     params: list[Any] = [_t(spec["start"]), end, end, spec["max_knots"], spec["min_knots"]]
     if spec["mode"] in ("above", "below"):
-        sql.append("AND p.sog_knots > %s" if spec["mode"] == "above" else "AND p.sog_knots < %s")
+        # Compare as real, the column type: Python reads 40.7 as a double that a widened real exceeds.
+        sql.append("AND p.sog_knots > %s::real" if spec["mode"] == "above" else "AND p.sog_knots < %s::real")
         params.append(spec["threshold"])
     if spec.get("regions"):
         sql.append("AND p.region = ANY(%s)")

@@ -72,8 +72,14 @@ async def resolve_vessels(conn: Conn, question: str | None, mmsi: list[int] | No
         if not QUOTED_RE.findall(q):
             # Unquoted: the whole name must appear as words in the question, so "interesting" never
             # matches a ship called ING. Near misses stay as hints.
-            pick = [c for c in pick if re.search(r"(?<![A-Z0-9])" + re.escape(str(c["name"]).upper()) + r"(?![A-Z0-9])",
-                                                 q.upper())]
+            pick = [c for c in pick if len(str(c["name"]).strip()) >= 3 and
+                    re.search(r"(?<![A-Z0-9])" + re.escape(str(c["name"]).upper()) + r"(?![A-Z0-9])", q.upper())]
+            # Ships are also named PATH, DESTINATION, ... Prefer a name written in capitals or Title Case, as
+            # people type ship names, then names of more than one word.
+            typed = [c for c in pick if str(c["name"]) in q or str(c["name"]).title() in q]
+            pick = typed or pick
+            if len({c["mmsi"] for c in pick}) > 1:
+                pick = [c for c in pick if " " in str(c["name"]).strip()] or pick
         if len({c["mmsi"] for c in pick}) == 1:
             found, method = [pick[0]["mmsi"]], f"vessel name match '{pick[0]['name']}'"
     if not found:

@@ -58,6 +58,8 @@ FOCUS_WORDS = {
     "identity": ("name", "identity", "imo", "flag"),
     "spoofing": ("spoof", "fake", "false position", "jump", "teleport", "manipulat"),
     "collision": ("collision", "collide", "near miss", "near-miss", "close call", "cpa"),
+    "route": ("route", "path", "divert", "diversion", "deviat", "off course", "lane", "destination", "heading to",
+              "bound for", "where is it going", "where was it going", "going to"),
 }
 llm_breaker = CircuitBreaker(threshold=2, cooldown_s=300)
 
@@ -189,6 +191,26 @@ async def route_agent(env: Envelope, rt: Runtime) -> dict[str, Any]:
                                               datetime.fromisoformat(p["end"]))
 
 
+async def answer_agent(env: Envelope, rt: Runtime) -> dict[str, Any]:
+    """LLM-written direct answer from the verified claims, checked for grounding before release."""
+    from investigation import answer as answer_mod
+
+    rt.quotas["answer"].take(2)
+    return await answer_mod.answer(env.payload.get("question"), env.payload["report"])
+
+
+async def run_answer(dsn: str, investigation_id: str, question: str | None, report: dict[str, Any]) -> dict[str, Any]:
+    """Run only the answer agent, through the same signed bus and audit log as the rest of the pipeline."""
+    rt = Runtime(dsn, investigation_id)
+    rt.register("answer", answer_agent)
+    await rt.start()
+    try:
+        result = await rt.request("answer", "answer", {"question": question, "report": report})
+        return {**result, "trace": rt.trace}
+    finally:
+        await rt.stop()
+
+
 async def planner_agent(env: Envelope, rt: Runtime) -> dict[str, Any]:
     """Read a fleet question into a scope: regions, ship types, warning types, topics and time window."""
     p = env.payload
@@ -218,7 +240,8 @@ FOCUS_KINDS = {"ais_gap": ("ais gap", "gap", "reception gaps", "outage"), "rende
                "identity": ("name", "imo", "identity", "destination"),
                "spoofing": ("position_jump", "position jump", "mmsi_collision", "imo_conflict", "identity_change",
                             "implausible position jumps", "identity change"),
-               "collision": ("collision_risk", "collision risk")}
+               "collision": ("collision_risk", "collision risk"),
+               "route": ("destination", "same-direction traffic", "port call", "close-encounter")}
 
 
 async def investigation_agent(env: Envelope, rt: Runtime) -> dict[str, Any]:

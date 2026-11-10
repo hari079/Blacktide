@@ -23,6 +23,32 @@ moving ships from the last 15 minutes, or over a period named in the question. T
 "no ship in scope reported more than X knots", re-counted by the validator, and each listed speed report is
 re-read. Reports above 50 knots and positions flagged as jumps are excluded as faulty.
 
+## Direct answer (answer agent, local LLM)
+
+After a report is validated, the Investigations page asks the **answer agent** for a direct answer to the
+exact question (`POST /api/v1/investigations/{id}/answer`, stored in `report.ai_answer`, `?refresh=true`
+rewrites it). The agent runs a local model through Ollama (`SHIP_LLM_MODEL`, default `qwen2.5:3b`) and goes
+through the same signed bus and audit log as the other agents.
+
+The model only ever sees verified claims: the facts behind the verified summary first, at most 14. It
+replies as JSON sentences, each listing the claims it rests on, and every sentence is checked before release:
+
+| Check | Rejects |
+|:---|:---|
+| citations | a sentence with no citation, or citing a claim that does not exist or was not verified |
+| numbers | any number not in the claims that sentence cites (rounding allowed: 26.807 -> 26.8), the question, the window wording or the verified summary |
+| negation | "no" / "none" in a sentence that cites a count above zero ("No tankers went dark" against 363 gaps) |
+| exclusivity | "only" / "all" / "every" without a count claim to support it |
+| length | more than 6 sentences or 1,400 characters |
+
+A rejected answer is retried twice, each time with the problems listed. If it still fails, or the model is
+not reachable, the box shows the verified template answer instead, labelled as such, with the reason. So the
+analyst always gets a direct, grounded answer; the model only ever improves the wording.
+
+Limits: a 3B model sometimes cannot phrase complex fleet answers within these rules, and the template answer
+is shown then. A larger model (for example `qwen2.5:7b`, or an OpenAI-compatible endpoint via
+`SHIP_LLM_PROVIDER=openai-compatible`) passes more often; the checks stay the same.
+
 ## Agents tab
 
 `GET /api/v1/agents/activity` (role viewer) feeds the Agents tab, refreshed every 2 s. It is built only from

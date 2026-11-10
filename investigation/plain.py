@@ -246,6 +246,31 @@ def _vessel_block(mmsi: int, claims: list[dict[str, Any]], shared: list[dict[str
     if risk:
         headline += f" Its overall risk rating is {str(risk['value']['level']).lower()}."
     head_ids = [c["id"] for c in anomalies] + ([risk["id"]] if risk else [])
+
+    # A route / destination question is answered first, from the route claims.
+    if "route" in focus:
+        route, rids = [], []
+        dest = next((c for c in claims if c["verify"].get("type") == "static_report"), None)
+        if dest and dest["value"]:
+            route.append(f"{name} declared its destination as '{str(dest['value']).strip()}'.")
+            rids.append(dest["id"])
+        else:
+            route.append(f"{name} did not broadcast a destination in {WINDOW_WORDS.get(window, window)}.")
+        if lane and lane["value"].get("deviation_km") is not None:
+            far = float(lane["value"].get("percentile") or 0) >= 95
+            route.append(f"At its last report it was about {float(lane['value']['deviation_km']):.1f} km from the usual "
+                         "routes of ships heading the same way, which is " + (
+                             "unusually far, so it may have left its usual route." if far else
+                             "normal, so no diversion from the usual routes is flagged."))
+            rids.append(lane["id"])
+        else:
+            route.append("No shipping-lane model covers its position, so a diversion cannot be judged.")
+        gaps = by_type.get("ais_gap", [])
+        if gaps:
+            route.append("It also went silent for a while, so its path during that time is not known.")
+            rids += [c["id"] for c in gaps]
+        headline = " ".join(route) + " " + headline
+        head_ids = rids + head_ids
     return ({"mmsi": mmsi, "name": name, "headline": headline, "headline_claim_ids": head_ids, "points": points},
             used_terms)
 

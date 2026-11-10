@@ -30,6 +30,7 @@ class SecurityError(Exception):
 # (sender, recipient, kind) triples that are allowed. Anything else is rejected.
 ALLOWED: set[tuple[str, str, str]] = {
     ("orchestrator", "planner", "plan"),
+    ("orchestrator", "answer", "answer"),
     ("orchestrator", "fleet", "assess"),
     ("orchestrator", "data_quality", "assess"),
     ("orchestrator", "analytics", "assess"),
@@ -39,6 +40,7 @@ ALLOWED: set[tuple[str, str, str]] = {
     ("orchestrator", "validator", "validate"),
     ("orchestrator", "reporting", "render"),
     ("planner", "orchestrator", "result"),
+    ("answer", "orchestrator", "result"),
     ("fleet", "orchestrator", "result"),
     ("data_quality", "orchestrator", "result"),
     ("analytics", "orchestrator", "result"),
@@ -167,7 +169,7 @@ class Quota:
         self.used += n
 
 
-AGENT_QUOTAS = {"orchestrator": 20, "planner": 5, "fleet": 20, "data_quality": 20, "analytics": 30, "route_intelligence": 30,
+AGENT_QUOTAS = {"orchestrator": 20, "planner": 5, "answer": 3, "fleet": 20, "data_quality": 20, "analytics": 30, "route_intelligence": 30,
                 "investigation": 5, "explainability": 5, "validator": 400, "reporting": 5}
-AGENT_TIMEOUT_S = {"orchestrator": 120, "planner": 15, "fleet": 90, "data_quality": 30, "analytics": 60, "route_intelligence": 60,
+AGENT_TIMEOUT_S = {"orchestrator": 120, "planner": 15, "answer": 180, "fleet": 90, "data_quality": 30, "analytics": 60, "route_intelligence": 60,
                    "investigation": 30, "explainability": 15, "validator": 60, "reporting": 30}

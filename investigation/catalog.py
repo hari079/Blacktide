@@ -51,6 +51,10 @@ INVESTIGATION_AGENTS: list[dict[str, Any]] = [
     {"id": "reporting", "name": "Reporting", "stage": 6, "lane": "both",
      "role": "Builds the final report: the plain-language answer, sections, evidence table and PDF.",
      "tools": []},
+    {"id": "answer", "name": "Answer (LLM)", "stage": 7, "lane": "both",
+     "role": "After validation, a local language model writes a direct answer to the exact question from the "
+             "verified facts only. Every number and citation is checked; an answer that fails is withheld.",
+     "tools": ["local LLM (Ollama)", "verified claims"]},
 ]
 
 # Always-on agents that collect and analyse the data the investigation agents read.

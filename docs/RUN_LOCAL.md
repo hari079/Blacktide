@@ -98,6 +98,20 @@ docker compose exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-se
 docker compose start writer
 ```
 
+## Language model (direct answers)
+
+The Investigations page writes a direct answer with a local model through Ollama. Install it once on the
+host (Windows: `winget install Ollama.Ollama`, macOS: the app from ollama.com, Linux: the install script),
+then pull the model:
+
+```bash
+ollama pull qwen2.5:3b
+```
+
+It needs about 2 GB of disk and runs on the GPU when one is available (an RTX 3050 with 4 GB holds it
+fully). The API container reaches it at `http://host.docker.internal:11434` (`SHIP_LLM_BASE_URL`). Without
+Ollama, investigations still work and the answer box shows the verified template answer.
+
 ## Users
 
 Create a user or reset a password. Roles are `viewer`, `analyst` and `admin`.

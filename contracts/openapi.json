@@ -1,6 +1,107 @@
 {
   "components": {
     "schemas": {
+      "AIAnswer": {
+        "properties": {
+          "attempts": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Attempts",
+            "type": "array"
+          },
+          "cited": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Cited",
+            "type": "array"
+          },
+          "fallback": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the model's wording is not released: the verified template answer, {text, cited}",
+            "title": "Fallback"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ms"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "grounded",
+              "withheld",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Direct answer with [Cn] citations; only when status is grounded",
+            "title": "Text"
+          }
+        },
+        "required": [
+          "status",
+          "text",
+          "cited",
+          "reason",
+          "model",
+          "question"
+        ],
+        "title": "AIAnswer",
+        "type": "object"
+      },
       "ActiveVessels": {
         "properties": {
           "last_15_min": {
@@ -1763,6 +1864,22 @@
           "evidence"
         ],
         "title": "Encounter",
+        "type": "object"
+      },
+      "Envelope_AIAnswer_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AIAnswer"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/services__api__v1__common__Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "title": "Envelope[AIAnswer]",
         "type": "object"
       },
       "Envelope_AgentActivity_": {
@@ -7819,6 +7936,61 @@
           }
         },
         "summary": "Investigation status / report",
+        "tags": [
+          "investigations"
+        ]
+      }
+    },
+    "/api/v1/investigations/{investigation_id}/answer": {
+      "post": {
+        "operationId": "ai_answer_api_v1_investigations__investigation_id__answer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "investigation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Investigation Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "write a new answer even if one is stored",
+            "in": "query",
+            "name": "refresh",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "write a new answer even if one is stored",
+              "title": "Refresh",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_AIAnswer_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Direct natural-language answer from a local LLM, written only from verified claims",
         "tags": [
           "investigations"
         ]

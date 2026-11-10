@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { AlertTriangle, BadgeCheck, ChevronDown, CircleCheck, CircleSlash, Download, FileSearch, Info, Loader2, ShieldCheck, Sparkles } from "lucide-react";
+import { AlertTriangle, BadgeCheck, Bot, ChevronDown, CircleCheck, CircleSlash, Download, FileSearch, Info, Loader2, RefreshCw, ShieldCheck, Sparkles } from "lucide-react";
 import { Fragment, useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, fmt, type Envelope, type S } from "../api";
@@ -79,6 +79,55 @@ function PlainAnswer({ plain }: { plain: Plain }) {
           </dl>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Direct answer from the local LLM answer agent, written only from the verified claims and checked. */
+function AiAnswer({ inv }: { inv: Inv }) {
+  const qc = useQueryClient();
+  const key = ["ai-answer", inv.id];
+  const q = useQuery({
+    queryKey: key, staleTime: Infinity, retry: false,
+    queryFn: () => api<Envelope<S["AIAnswer"]>>(`/investigations/${inv.id}/answer`, { method: "POST" }),
+  });
+  const again = useMutation({
+    mutationFn: () => api<Envelope<S["AIAnswer"]>>(`/investigations/${inv.id}/answer`, { method: "POST", query: { refresh: true } }),
+    onSuccess: (d) => qc.setQueryData(key, d),
+  });
+  const a = q.data?.data;
+  const busy = q.isLoading || again.isPending;
+  return (
+    <div className="mt-4 border border-line-2 bg-panel p-5">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink">
+          <Bot size={14} />Direct answer
+          <span className="font-mono text-[10px] font-normal normal-case tracking-normal text-ink-3">answer agent{a?.model ? ` · ${a.model}` : ""}</span>
+        </div>
+        <div className="flex items-center gap-2">
+          {a?.status === "grounded" && <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-good"><ShieldCheck size={13} />Grounded · every number checked</span>}
+          {a && !busy && <button className="link-btn" onClick={() => again.mutate()}><RefreshCw size={11} />Rewrite</button>}
+        </div>
+      </div>
+      {busy && <div className="flex items-center gap-2 text-[13.5px] text-ink-3"><Loader2 size={15} className="animate-spin" />The answer agent is reading the verified facts and writing an answer…</div>}
+      {!busy && q.error && <ErrorBox error={q.error} />}
+      {!busy && a?.status === "grounded" && a.text && <Narrative text={a.text} />}
+      {!busy && a && a.status !== "grounded" && (
+        <>
+          {a.fallback?.text && (
+            <Narrative text={`${a.fallback.text} ${((a.fallback.cited as string[] | undefined) ?? []).map((c) => `[${c}]`).join("")}`} />
+          )}
+          <div className={clsx("mt-3 flex gap-2 text-[12.5px] leading-relaxed", a.status === "withheld" ? "text-warning" : "text-ink-3")}>
+            <CircleSlash size={14} className="mt-0.5 shrink-0" />
+            <span>
+              {a.fallback?.text ? "This is the verified template answer. " : ""}
+              {a.status === "withheld" ? "The language model's own wording was withheld: " : "The language model is unavailable: "}
+              {a.reason}
+            </span>
+          </div>
+        </>
+      )}
+      {!busy && a && <div className="mt-3 text-[11px] text-ink-3">Written by a local language model from the verified facts below only{a.ms ? ` · ${(a.ms / 1000).toFixed(1)} s` : ""}. Click a citation to see the fact.</div>}
     </div>
   );
 }
@@ -175,8 +224,9 @@ function ReportView({ inv }: { inv: Inv }) {
         </div>
       </div>
       {r.question && <div className="mt-4 rounded-2xl bg-panel-2 px-4 py-3 text-sm italic text-ink-2">“{r.question}”</div>}
+      <AiAnswer inv={inv} />
       <div className="mt-4 rounded-3xl border border-line bg-panel-2 p-5">
-        <div className="mb-3 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-brand-600"><Sparkles size={13} />Answer</div>
+        <div className="mb-3 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-brand-600"><Sparkles size={13} />Verified summary</div>
         {r.plain ? (
           <>
             <PlainAnswer plain={r.plain} />

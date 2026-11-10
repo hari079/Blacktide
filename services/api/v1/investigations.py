@@ -9,7 +9,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
-from investigation.agents import run_investigation
+from investigation.agents import run_answer, run_investigation
 from investigation.pdf import render_pdf
 from pydantic import BaseModel, Field, model_validator
 
@@ -101,6 +101,40 @@ async def create(principal: Analyst, conn: Conn, body: InvestigationIn,
     row = await fetch_one(conn, "SELECT * FROM investigations WHERE id = %s", (inv_id,))
     assert row
     return Envelope[InvestigationOut](data=_out(row), meta=make_meta("derived", method="aquatrace.investigation.v1"))
+
+
+class AIAnswer(BaseModel):
+    status: Literal["grounded", "withheld", "unavailable"]
+    text: str | None = Field(description="Direct answer with [Cn] citations; only when status is grounded")
+    cited: list[str]
+    reason: str
+    model: str | None
+    question: str | None
+    ms: int | None = None
+    attempts: list[dict[str, Any]] = []
+    fallback: dict[str, Any] | None = Field(default=None, description="When the model's wording is not released: the "
+                                            "verified template answer, {text, cited}")
+
+
+@router.post("/{investigation_id}/answer", response_model=Envelope[AIAnswer],
+             summary="Direct natural-language answer from a local LLM, written only from verified claims")
+async def ai_answer(_: Viewer, conn: Conn, investigation_id: uuid.UUID,
+                    refresh: Annotated[bool, Query(description="write a new answer even if one is stored")] = False
+                    ) -> Envelope[AIAnswer]:
+    row = await fetch_one(conn, "SELECT * FROM investigations WHERE id = %s", (str(investigation_id),))
+    if not row:
+        raise HTTPException(status_code=404, detail="investigation not found")
+    if row["status"] != "validated" or not row["report"]:
+        raise HTTPException(status_code=409, detail=f"only validated reports get an answer (status: {row['status']})")
+    stored = row["report"].get("ai_answer")
+    if stored and not refresh and stored.get("status") != "unavailable":
+        return Envelope[AIAnswer](data=AIAnswer(**stored), meta=make_meta("derived", method="stored"))
+    result = await run_answer(get_api_settings().database_url, str(investigation_id), row["question"], row["report"])
+    result.pop("trace", None)
+    data = AIAnswer(**{k: result.get(k) for k in AIAnswer.model_fields if k in result})
+    await conn.execute("UPDATE investigations SET report = jsonb_set(report, '{ai_answer}', %s) WHERE id = %s",
+                       (json.dumps(data.model_dump()), str(investigation_id)))
+    return Envelope[AIAnswer](data=data, meta=make_meta("derived", method="answer agent (local LLM) + grounding check"))
 
 
 @router.get("", response_model=Envelope[list[InvestigationOut]], summary="Recent investigations")
