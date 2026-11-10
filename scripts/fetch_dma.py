@@ -1,11 +1,16 @@
 """Download Danish Maritime Authority AIS days and reduce them to Parquet for model training.
 
     python -m scripts.fetch_dma 2026-10-30 2026-10-31 2026-11-01
+    python -m scripts.fetch_dma 2026-08-10:2026-10-29 2026-11-02:2026-11-07   # inclusive ranges
 
 Source: http://aisdata.ais.dk (DMA open data). Each daily zip (~600 MB) is streamed to
 ``data/raw/dma/``; the CSV inside is read in chunks straight from the zip (never fully
 extracted), filtered and thinned, written to ``data/processed/dma/<day>.parquet`` and the
 zip is then deleted.
+
+Days whose Parquet already exists are skipped, so a run can simply be repeated. Downloads
+resume from a partial ``.part`` file and retry with backoff when the connection drops; a day
+that still fails is reported at the end and the run moves on to the next day.
 
 Filtering: Class A vessels, 9-digit ship MMSIs, valid positions (no 91/181, no 0/0),
 SOG < 102.3, and at most one fix per vessel per ``--thin-s`` seconds (default 30 s,
@@ -15,7 +20,10 @@ comparable to what a dense terrestrial network delivers and ~10x smaller).
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import io
+import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -46,19 +54,58 @@ CLASS = {"Cargo": "cargo", "Tanker": "tanker", "Passenger": "passenger", "Fishin
          "Spare 1": "other", "Spare 2": "other", "Reserved": "other"}
 
 
+RETRIES = 8
+
+
 def download(day: str) -> Path:
+    """Stream the day's zip to RAW, resuming a partial file and retrying dropped connections."""
     RAW.mkdir(parents=True, exist_ok=True)
     path = RAW / f"aisdk-{day}.zip"
     if path.exists():
         return path
     tmp = path.with_suffix(".part")
-    with httpx.stream("GET", f"{BASE}/aisdk-{day}.zip", timeout=120, follow_redirects=True) as r:
-        r.raise_for_status()
-        with tmp.open("wb") as fh:
-            for chunk in r.iter_bytes(1 << 20):
-                fh.write(chunk)
+    url = f"{BASE}/aisdk-{day}.zip"
+    timeout = httpx.Timeout(60, connect=30)
+    for attempt in range(1, RETRIES + 1):
+        have = tmp.stat().st_size if tmp.exists() else 0
+        headers = {"Range": f"bytes={have}-"} if have else {}
+        try:
+            with httpx.stream("GET", url, headers=headers, timeout=timeout, follow_redirects=True) as r:
+                if r.status_code == 416:  # nothing left to fetch: the partial file is already complete
+                    break
+                r.raise_for_status()
+                if have and r.status_code != 206:  # server ignored the range: start over
+                    have = 0
+                total = have + int(r.headers.get("content-length", 0))
+                with tmp.open("ab" if have else "wb") as fh:
+                    for chunk in r.iter_bytes(1 << 20):
+                        fh.write(chunk)
+            if not total or tmp.stat().st_size >= total:
+                break
+        except (httpx.TransportError, httpx.HTTPStatusError) as exc:
+            if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code < 500:
+                raise
+            if attempt == RETRIES:
+                raise
+            wait = min(60, 5 * attempt)
+            got = tmp.stat().st_size / 1e6 if tmp.exists() else 0
+            print(f"{day}: {type(exc).__name__} at {got:.0f} MB, retry {attempt}/{RETRIES - 1} in {wait}s", flush=True)
+            time.sleep(wait)
     tmp.rename(path)
     return path
+
+
+def expand(tokens: list[str]) -> list[str]:
+    """Turn 'YYYY-MM-DD' and inclusive 'START:END' tokens into a sorted list of unique days."""
+    days: set[str] = set()
+    for tok in tokens:
+        start, _, end = tok.partition(":")
+        a = dt.date.fromisoformat(start)
+        b = dt.date.fromisoformat(end) if end else a
+        if b < a:
+            raise SystemExit(f"range ends before it starts: {tok}")
+        days.update(str(a + dt.timedelta(i)) for i in range((b - a).days + 1))
+    return sorted(days)
 
 
 def reduce_chunk(df: pd.DataFrame) -> pd.DataFrame:
@@ -101,23 +148,43 @@ def convert(zip_path: Path, day: str, thin_s: int) -> Path:
     for c in ("vessel_class", "length", "name", "imo", "destination"):
         mode = df.dropna(subset=[c]).groupby("mmsi")[c].agg(lambda s: s.value_counts().index[0])
         df[c] = df["mmsi"].map(mode)
-    df.to_parquet(out, index=False)
+    tmp = out.with_suffix(".parquet.tmp")  # written whole, then renamed, so a crash never leaves a half file
+    df.to_parquet(tmp, index=False)
+    tmp.replace(out)
     return out
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("days", nargs="+", help="YYYY-MM-DD")
+    ap.add_argument("days", nargs="+", help="YYYY-MM-DD or an inclusive range YYYY-MM-DD:YYYY-MM-DD")
     ap.add_argument("--thin-s", type=int, default=30)
     ap.add_argument("--keep-zip", action="store_true")
     a = ap.parse_args()
-    for day in a.days:
-        z = download(day)
-        out = convert(z, day, a.thin_s)
+    days = expand(a.days)
+    todo = [d for d in days if not (OUT / f"{d}.parquet").exists()]
+    print(f"{len(days)} days requested, {len(days) - len(todo)} already done, {len(todo)} to fetch", flush=True)
+    failed: list[str] = []
+    for i, day in enumerate(todo, 1):
+        try:
+            z = download(day)
+            try:
+                out = convert(z, day, a.thin_s)
+            except zipfile.BadZipFile:
+                z.unlink()  # corrupt download: fetch it fresh next time
+                raise
+        except Exception as exc:  # keep going; the summary lists what to rerun
+            print(f"[{i}/{len(todo)}] {day}: FAILED ({type(exc).__name__}: {exc})", flush=True)
+            failed.append(day)
+            continue
         rows = len(pd.read_parquet(out, columns=["mmsi"]))
-        print(f"{day}: {rows:,} fixes -> {out.relative_to(ROOT)} ({out.stat().st_size / 1e6:.0f} MB)")
+        print(f"[{i}/{len(todo)}] {day}: {rows:,} fixes -> {out.relative_to(ROOT)} ({out.stat().st_size / 1e6:.0f} MB)",
+              flush=True)
         if not a.keep_zip:
             z.unlink()
+    if failed:
+        print(f"{len(failed)} day(s) failed; run the same command again to retry them: {' '.join(failed)}")
+        sys.exit(1)
+    print("all requested days are ready")
 
 
 if __name__ == "__main__":

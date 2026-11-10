@@ -13,21 +13,23 @@ The trajectory models currently train on three days of Danish data, one day each
 
 ## Recommended first download
 
-Start with DMA, because it needs no new code. This fetches 30 days, using about 1.5 GB of final storage and about 20 GB of temporary zip space, one day at a time:
+Start with DMA, because it needs no new code. The script handles one day at a time: it downloads the day's zip (580–740 MB), converts it to Parquet (about 50 MB), deletes the zip, then moves on. So 90 days keep about 4.5 GB on disk and never need more than about 0.75 GB of temporary space.
+
+Run it from the project folder. Dates can be single days or inclusive `START:END` ranges:
 
 ```bash
-python -m scripts.fetch_dma 2026-10-01 2026-10-02 2026-10-03
+uv run python -m scripts.fetch_dma 2026-08-10:2026-11-07
 ```
 
-List every date you want after the command. Pick continuous dates and include weekdays and weekends, so the model sees both patterns.
+The run is safe to repeat. Days that already have a Parquet file are skipped. A dropped connection resumes from the partial download and retries with backoff. A day that still fails is listed at the end, so running the same command again fetches only what is missing. DMA publishes each day with a delay of a few days.
 
 Then train with whole-day splits, keeping time order so the test days are never seen in training:
 
 ```bash
-python -m models.train --train 2026-10-01:2026-10-21 --calib 2026-10-22:2026-10-24 --test 2026-10-25:2026-10-30 --only trajectory
+uv run python -m models.train --train 2026-08-10:2026-10-20 --calib 2026-10-21:2026-10-26 --test 2026-10-27:2026-11-07 --only trajectory --no-promote
 ```
 
-Use `--no-promote` to compare a run before it replaces the served model.
+`--no-promote` lets you compare a run before it replaces the served model; drop it once you are happy with the results.
 
 ## Before training on NOAA or Kystverket
 
