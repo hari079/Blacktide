@@ -47,6 +47,9 @@ class InvestigationOut(BaseModel):
     created_at: str
     completed_at: str | None
     error: str | None
+    origin: Literal["analyst", "trigger"] = Field(default="analyst", description="'trigger': started automatically "
+                                                  "by a data agent's signed trigger")
+    trigger_id: int | None = None
     report: dict[str, Any] | None = Field(description="Released only when every claim was verified, or (status unanswered) guidance on what can be asked")
     validation: dict[str, Any] | None
     trace: list[dict[str, Any]]
@@ -62,6 +65,7 @@ def _out(r: dict[str, Any]) -> InvestigationOut:
         id=str(r["id"]), status=r["status"], created_by=r["created_by"], question=r["question"], mmsi=r["mmsi"],
         window=r["window_name"], created_at=r["created_at"].isoformat(),
         completed_at=r["completed_at"].isoformat() if r["completed_at"] else None, error=r["error"],
+        origin=r.get("origin") or "analyst", trigger_id=r.get("trigger_id"),
         report=r["report"] if released else None, validation=validation, trace=r["trace"] or [])
 
 
@@ -138,9 +142,11 @@ async def ai_answer(_: Viewer, conn: Conn, investigation_id: uuid.UUID,
 
 
 @router.get("", response_model=Envelope[list[InvestigationOut]], summary="Recent investigations")
-async def list_(_: Viewer, conn: Conn, limit: Annotated[int, Query(ge=1, le=100)] = 20
+async def list_(_: Viewer, conn: Conn, limit: Annotated[int, Query(ge=1, le=100)] = 20,
+                origin: Annotated[Literal["analyst", "trigger"] | None, Query(description="only this origin")] = None
                 ) -> Envelope[list[InvestigationOut]]:
-    rows = await fetch_all(conn, "SELECT * FROM investigations ORDER BY created_at DESC LIMIT %s", (limit,))
+    rows = await fetch_all(conn, "SELECT * FROM investigations WHERE (%s::text IS NULL OR origin = %s) "
+                                 "ORDER BY created_at DESC LIMIT %s", (origin, origin, limit))
     return Envelope[list[InvestigationOut]](data=[_out(r) for r in rows], meta=make_meta("derived"))
 
 
@@ -154,6 +160,114 @@ async def get(_: Viewer, conn: Conn, investigation_id: uuid.UUID) -> Envelope[In
         notes.append("Report withheld: the validator found claims that do not match the database (see "
                      "validation.blocking).")
     return Envelope[InvestigationOut](data=_out(row), meta=make_meta("derived", notes=notes))
+
+
+class MapTrack(BaseModel):
+    coordinates: list[list[float]]
+    times: list[str]
+    sog: list[float | None]
+
+
+class MapFix(BaseModel):
+    lat: float
+    lon: float
+    t: str
+    sog: float | None = None
+    cog: float | None = None
+
+
+class MapVessel(BaseModel):
+    mmsi: int
+    name: str | None = None
+    role: Literal["subject", "partner", "nearby"]
+    track: MapTrack | None = None
+    last: MapFix | None = None
+    events: list[int] = []
+
+
+class MapEvent(BaseModel):
+    id: int
+    mmsi: int
+    name: str | None = None
+    type: str
+    severity: str
+    status: str
+    t: str
+    lat: float
+    lon: float
+    summary: str | None = None
+    other_mmsi: int | None = None
+    line: list[list[float]] | None = Field(None, description="[[lon, lat], [lon, lat]]: jump or closest-approach")
+    claim: str | None = Field(None, description="the report claim that cites this finding")
+    cpa_nm: float | None = None
+    tcpa_min: float | None = None
+    distance_nm: float | None = None
+    implied_knots: float | None = None
+    duration_min: float | None = None
+    min_distance_nm: float | None = None
+    center: list[float] | None = None
+
+
+class MapNearby(BaseModel):
+    lat: float
+    lon: float
+    radius_nm: float
+    found: int
+    mmsi: list[int]
+
+
+class MapPort(BaseModel):
+    name: str
+    lat: float
+    lon: float
+    mmsi: int
+    arrival: str
+    departure: str | None = None
+    dwell_minutes: float | None = None
+
+
+class MapArea(BaseModel):
+    id: str
+    name: str
+    boxes: list[list[list[float]]] = Field(description="[[lat_min, lon_min], [lat_max, lon_max]] per box")
+
+
+class MapHighlight(BaseModel):
+    mmsi: int
+    name: str | None = None
+    kind: Literal["speed", "risk"]
+    label: str
+    claim: str
+    lat: float
+    lon: float
+    t: str
+    cog: float | None = None
+
+
+class InvestigationMap(BaseModel):
+    mode: str
+    window: dict[str, str]
+    focus: list[str]
+    vessels: list[MapVessel]
+    events: list[MapEvent]
+    nearby_checks: list[MapNearby]
+    ports: list[MapPort]
+    areas: list[MapArea]
+    highlights: list[MapHighlight] = []
+
+
+@router.get("/{investigation_id}/map", response_model=Envelope[InvestigationMap],
+            summary="Where the evidence happened: tracks, findings, partners, port calls and the area searched")
+async def investigation_map(_: Viewer, conn: Conn, investigation_id: uuid.UUID) -> Envelope[InvestigationMap]:
+    from investigation.geo import investigation_map as build
+
+    row = await fetch_one(conn, "SELECT * FROM investigations WHERE id = %s", (str(investigation_id),))
+    if not row:
+        raise HTTPException(status_code=404, detail="investigation not found")
+    if not row["report"] or row["status"] != "validated":  # withheld reports stay withheld, maps included
+        raise HTTPException(status_code=409, detail="only a validated report can be mapped")
+    return Envelope[InvestigationMap](data=InvestigationMap.model_validate(await build(conn, row)),
+                                      meta=make_meta("derived"))
 
 
 @router.get("/{investigation_id}/export", summary="Export a validated report as JSON or PDF",

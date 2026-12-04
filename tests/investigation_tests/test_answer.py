@@ -131,3 +131,15 @@ def test_only_or_all_needs_a_count() -> None:
     facts[0]["kind"], facts[1]["kind"] = "count", "risk"
     assert any("only/all/every" in p for p in ans.check([{"text": "ALEXANDRIA is the only tanker rated warning.", "facts": ["C6"]}], facts))
     assert ans.check([{"text": "80 tankers are rated warning, all below critical.", "facts": ["C3"]}], facts) == []
+
+
+def test_quoted_text_must_be_in_the_cited_facts() -> None:
+    # A real failure: with no destination fact, the model quoted the example destination from its prompt.
+    facts = [claim("C23", "At its last fix the vessel was 0.045 km from the nearest same-direction traffic.", 0.045),
+             claim("C24", "0 close-encounter findings involve this vessel in the window.", 0),
+             claim("C30", "Declared destination 'PRINSES MARGRIETHAVE' broadcast at 2026-11-22T13:02:00Z.",
+                   "PRINSES MARGRIETHAVE")]
+    bad = [{"text": "Its declared destination is 'USBAL>USNYK'.", "facts": ["C24"]}]
+    assert any("quotes 'USBAL>USNYK'" in p for p in ans.check(bad, facts))
+    good = [{"text": "The ship's declared destination is 'PRINSES MARGRIETHAVE'.", "facts": ["C30"]}]
+    assert ans.check(good, facts) == []

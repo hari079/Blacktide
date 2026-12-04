@@ -13,40 +13,46 @@ from investigation.security import AGENT_QUOTAS, AGENT_TIMEOUT_S, ALLOWED
 # stage: column in the pipeline picture (0 = left). lane: which questions the agent works on.
 INVESTIGATION_AGENTS: list[dict[str, Any]] = [
     {"id": "orchestrator", "name": "Orchestrator", "stage": 0, "lane": "both",
-     "role": "Receives the question, decides whether it is about named ships or the fleet, freezes the time "
-             "window, and passes work along. It talks to every other agent and is the only one that does.",
+     "role": "Receives the question (or a data agent's signed trigger), resolves the ships it names, freezes the "
+             "time window, validates the Planner's task graph and runs it wave by wave. It routes failed claims "
+             "back for correction (at most 2 rounds). It is the only agent that talks to the others.",
      "tools": ["vessels (name, MMSI and IMO lookup)"]},
-    {"id": "planner", "name": "Planner", "stage": 1, "lane": "fleet",
-     "role": "Reads a fleet question into a scope: area, ship types, warning types, topic, port and time. "
-             "Declines questions no grounded tool can check, and says why.",
-     "tools": ["config/regions.yaml", "ports"]},
+    {"id": "planner", "name": "Planner", "stage": 1, "lane": "both",
+     "role": "Writes an execution plan for each question: a graph of specialist tasks (which agent, on which ship "
+             "or area, after which other task), using the local LLM and the agents' input/output contracts. The "
+             "plan is validated with Pydantic before any message is sent; a rule planner takes over if the model "
+             "fails. It also reads fleet questions into a scope, and names parts no AIS data can answer.",
+     "tools": ["local LLM (Ollama)", "agent contracts", "config/regions.yaml", "ports"]},
     {"id": "fleet", "name": "Fleet", "stage": 2, "lane": "fleet",
-     "role": "Answers the scope: traffic counts, warnings, risk ratings, speeds and port arrivals across "
-             "an area or the whole fleet.",
+     "role": "Answers the area or ship-type part of a question. It decides which of its tools to call (traffic, "
+             "warnings, risk ratings, port arrivals, speed extremes) in a budgeted reason-and-act loop.",
      "tools": ["vessel_positions", "anomalies", "risk_history", "port_calls"]},
     {"id": "data_quality", "name": "Data quality", "stage": 2, "lane": "vessel",
-     "role": "Checks how much data there is for a ship: report counts, gaps, faulty jumps, and outages in "
-             "AquaTrace's own feed, so silence is not blamed on the ship.",
+     "role": "Checks how much data there is for a ship: report counts, silences, faulty jumps and outages in "
+             "AquaTrace's own feed. It looks for feed outages only when the ship was silent.",
      "tools": ["vessel_positions", "vessels"]},
     {"id": "analytics", "name": "Analytics", "stage": 2, "lane": "vessel",
-     "role": "Measures a ship's movement (distance, speeds, stops, gaps) and gathers its warnings and risk "
-             "score.",
+     "role": "Measures a ship's movement first, then decides what else to read: its recorded warnings, its "
+             "reception gaps if there were any, and its risk score when warnings or risk are in question.",
      "tools": ["analytics.service", "anomalies", "risk_scores"]},
     {"id": "route_intelligence", "name": "Route intelligence", "stage": 2, "lane": "vessel",
-     "role": "Looks at where a ship went: port calls, declared destination, distance from usual shipping "
-             "lanes, and close encounters.",
+     "role": "Inspects the track first. A stop at sea leads it to look for ships nearby (a possible ship-to-ship "
+             "transfer); a stop in port to the port calls; a diversion question to destination and lane distance. "
+             "A straight track with nothing to check ends the loop early.",
      "tools": ["port_calls", "vessel_static_history", "lane model", "anomalies"]},
     {"id": "investigation", "name": "Investigation", "stage": 3, "lane": "both",
-     "role": "Turns the specialists' findings into numbered claims (C1, C2, ...) and an answer focused on "
-             "the question. It adds no new facts.",
+     "role": "Accepts only typed evidence items (metric, value, query id, parameters, window, confidence) and "
+             "turns them into numbered claims. When the validator rejects a claim it drops it, or has the specialist "
+             "re-run the tool that produced it, and sends the revision back for validation.",
      "tools": []},
     {"id": "explainability", "name": "Explainability", "stage": 4, "lane": "both",
      "role": "Attaches the 'why' to each warning, risk and model claim from its own evidence: which rule or "
              "model, and the criterion it used.",
      "tools": []},
     {"id": "validator", "name": "Validator", "stage": 5, "lane": "both",
-     "role": "Re-checks every claim with its own database queries and recomputation. Any mismatch blocks "
-             "the report; nothing unverified is released.",
+     "role": "Re-executes each claim's registered query with the exact parameters logged in its evidence item, "
+             "with its own SQL. Discrepancies go back for correction; anything still wrong after two rounds "
+             "blocks the report.",
      "tools": ["own SQL", "raw positions", "model re-scoring"]},
     {"id": "reporting", "name": "Reporting", "stage": 6, "lane": "both",
      "role": "Builds the final report: the plain-language answer, sections, evidence table and PDF.",
@@ -84,11 +90,18 @@ DATA_AGENTS: list[dict[str, Any]] = [
 ]
 
 
+TRIGGERS_BY_DATA_AGENT = {"dark": ["ais_gap"], "vessels": ["position_jump"], "fleet": ["imo_conflict"],
+                          "rendezvous": ["rendezvous"]}
+
+
 def links() -> list[dict[str, str]]:
     """Message routes the security layer allows, request direction only (replies mirror them)."""
     return [{"from": s, "to": r, "kind": k} for s, r, k in sorted(ALLOWED) if s == "orchestrator"]
 
 
 def investigation_agents() -> list[dict[str, Any]]:
-    return [{**a, "quota": AGENT_QUOTAS.get(a["id"]), "timeout_s": AGENT_TIMEOUT_S.get(a["id"])}
-            for a in INVESTIGATION_AGENTS]
+    from investigation.react import tool_catalog
+
+    tools = tool_catalog()
+    return [{**a, "quota": AGENT_QUOTAS.get(a["id"]), "timeout_s": AGENT_TIMEOUT_S.get(a["id"]),
+             "tool_specs": tools.get(a["id"], [])} for a in INVESTIGATION_AGENTS]

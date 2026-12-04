@@ -10,6 +10,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 
 from analytics.baselines import MIN_SAMPLE
 from enrich.photos import SILHOUETTE_DIR, SILHOUETTES
@@ -88,6 +89,36 @@ async def anomaly(_: Viewer, conn: Conn, anomaly_id: int) -> Envelope[Anomaly]:
     if not row:
         raise HTTPException(status_code=404, detail=f"anomaly {anomaly_id} not found")
     return Envelope[Anomaly](data=Anomaly(**row), meta=make_meta("derived", method=row["method"]))
+
+
+class ExplainFact(BaseModel):
+    id: str
+    text: str
+
+
+class AnomalyExplanation(BaseModel):
+    facts: list[ExplainFact] = Field(description="the evidence as plain numbered facts, built by code")
+    status: str = Field(description="grounded | withheld | unavailable")
+    text: str | None = Field(description="the LLM explanation with [F1] citations; null unless grounded")
+    cited: list[str] = []
+    reason: str
+    model: str | None = None
+    ms: int | None = None
+
+
+@router.get("/anomalies/{anomaly_id}/explain", response_model=Envelope[AnomalyExplanation],
+            summary="Plain-language explanation of a finding: evidence facts, explained by the local LLM")
+async def explain_anomaly(_: Viewer, conn: Conn, anomaly_id: int) -> Envelope[AnomalyExplanation]:
+    from investigation.explain_anomaly import explain
+
+    row = await fetch_one(conn, ANOMALY_SELECT + " WHERE id = %s", (anomaly_id,))
+    if not row:
+        raise HTTPException(status_code=404, detail=f"anomaly {anomaly_id} not found")
+    vessel = await fetch_one(conn, "SELECT name, vessel_class FROM vessels WHERE mmsi = %s", (row["mmsi"],))
+    out = await explain(row, vessel)
+    return Envelope[AnomalyExplanation](data=AnomalyExplanation(**out), meta=make_meta(
+        "derived", method="facts from the stored evidence; wording by the local LLM, grounding-checked",
+        notes=[out["reason"]]))
 
 
 @router.get("/search", response_model=Envelope[list[SearchHit]],

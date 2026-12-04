@@ -251,6 +251,10 @@ async def test_track_and_history(client: httpx.AsyncClient) -> None:
     assert t["properties"]["original_points"] == 100 and t["properties"]["returned_points"] < 100
     raw = (await client.get(f"/api/v1/vessels/{A}/track", headers=svc(), params={"simplify": False})).json()["data"]
     assert raw["properties"]["returned_points"] == 100
+    # each simplified segment reports the longest real silence inside it, never less than the raw gaps it spans
+    assert t["properties"]["points"][0]["gap_before_s"] is None and raw["properties"]["points"][0]["gap_before_s"] is None
+    assert max(p["gap_before_s"] for p in t["properties"]["points"][1:]) == max(
+        p["gap_before_s"] for p in raw["properties"]["points"][1:])
     page = (await client.get(f"/api/v1/vessels/{A}/history", headers=svc(), params={"limit": 60})).json()
     nxt = (await client.get(f"/api/v1/vessels/{A}/history", headers=svc(),
                             params={"limit": 60, "cursor": page["next_cursor"]})).json()
@@ -382,3 +386,17 @@ def test_openapi_contract_complete(env: None) -> None:
 async def test_search_ranks_exact_port_first(client: httpx.AsyncClient) -> None:
     hits = (await client.get("/api/v1/search", headers=svc(), params={"q": "testport"})).json()["data"]
     assert hits[0]["kind"] == "port" and hits[0]["score"] == 1.0
+
+
+def test_track_segments_report_the_silence_they_hide() -> None:
+    """A straight run simplified to one segment still reports the 20-minute hole inside it."""
+    from analytics.trajectory import Fix
+    from services.api.v1.vessels import _track_feature
+
+    t0 = datetime(2026, 12, 1, tzinfo=UTC)
+    mins = [0, 1, 2, 3, 23, 24, 25]  # a 20-minute silence between minute 3 and 23
+    fixes = [Fix(t=t0 + timedelta(minutes=m), lat=50.0, lon=1.0 + m * 0.002, sog=8.0, cog=90.0) for m in mins]
+    f = _track_feature(1, fixes, t0, t0 + timedelta(hours=1), tolerance_m=25.0, max_points=500).model_dump()
+    pts = f["properties"]["points"]
+    assert len(pts) == 2  # collinear: only the ends survive
+    assert pts[0]["gap_before_s"] is None and pts[1]["gap_before_s"] == 20 * 60

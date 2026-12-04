@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api, fmt, type Envelope, type S } from "../api";
 import VesselMap from "../components/VesselMap";
+import { useVesselFindings } from "../findings";
 import { Card, CardHeader, ClassDot, Empty, ErrorBox, Insight, LevelBadge, SeverityBadge, Spinner, Stat } from "../ui";
 
 import { axisTick, tooltipStyle } from "./Overview";
@@ -18,6 +19,7 @@ export default function VesselDetail() {
   const track = useQuery({ queryKey: ["track", mmsi], queryFn: () => api<Envelope<S["TrackFeature"]>>(`/vessels/${mmsi}/track`) });
   const pred = useQuery({ queryKey: ["predict", mmsi], queryFn: () => api<Envelope<S["Prediction"]>>(`/vessels/${mmsi}/predict`) });
   const anomalies = useQuery({ queryKey: ["vessel-anomalies", mmsi], queryFn: () => api<Envelope<S["Anomaly"][]>>(`/vessels/${mmsi}/anomalies`) });
+  const findings = useVesselFindings(mmsi);
   const similar = useQuery({ queryKey: ["similar", mmsi], queryFn: () => api<Envelope<S["SimilarResult"]>>(`/vessels/${mmsi}/similar`, { query: { k: 6 } }) });
   const investigate = useMutation({
     mutationFn: () => api<Envelope<{ id: string }>>("/investigations", { method: "POST", query: { wait: true }, body: JSON.stringify({ mmsi: [mmsi], window: "24h" }) }),
@@ -65,13 +67,15 @@ export default function VesselDetail() {
           {last ? (
             <VesselMap vessels={[{ mmsi, lat: last.lat, lon: last.lon, sog: p.kinematics?.sog_knots ?? null, cog: p.kinematics?.cog_degrees ?? null, heading: null, nav_status: null, event_time: last.event_time, received_at: null, vessel_class: p.identity.vessel_class, name: p.identity.name, suspect_jump: last.suspect_jump }]}
               center={[last.lat, last.lon]} zoom={9} selected={mmsi}
-              overlay={{ track: track.data?.data.geometry ? { type: "Feature", geometry: track.data.data.geometry as GeoJSON.Geometry, properties: {} } : null,
-                         cone: (pred.data?.data.cone as GeoJSON.Geometry | null) ?? null, prediction: pred.data?.data.available ? pred.data.data.points : [] }} />
+              overlay={{ track: track.data?.data.geometry ? { type: "Feature", geometry: track.data.data.geometry as GeoJSON.Geometry, properties: track.data.data.properties } : null,
+                         cone: (pred.data?.data.cone as GeoJSON.Geometry | null) ?? null, prediction: pred.data?.data.available ? pred.data.data.points : [],
+                         findings: findings.data ?? [] }} />
           ) : <div className="grid h-full place-items-center text-sm text-ink-3">No position received.</div>}
         </div>
         <div className="flex flex-wrap gap-4 px-6 py-3 text-xs text-ink-2">
           <span>Track: {fmt.int(track.data?.data.properties.original_points)} fixes, simplified to {fmt.int(track.data?.data.properties.returned_points)}</span>
           <span>Forecast: {pred.data?.data.available ? pred.data.data.method : pred.data?.data.reason ?? "—"}</span>
+          <span>Findings on map (24 h): {findings.data?.length ?? "—"}</span>
         </div>
       </Card>
 
@@ -107,11 +111,11 @@ export default function VesselDetail() {
             <div className="mt-5 h-44">
               <ResponsiveContainer>
                 <BarChart data={hist} margin={{ left: -18, top: 8 }}>
-                  <CartesianGrid vertical={false} stroke="#1f1f25" />
+                  <CartesianGrid vertical={false} stroke="rgb(var(--line))" />
                   <XAxis dataKey="bin" tickLine={false} axisLine={false} tick={axisTick} />
                   <YAxis tickLine={false} axisLine={false} tick={axisTick} />
                   <Tooltip contentStyle={tooltipStyle} formatter={(v: number) => [v, "reports"]} labelFormatter={(l) => `${l} kn`} />
-                  <Bar dataKey="count" fill="#ededef" maxBarSize={28} animationDuration={900} />
+                  <Bar dataKey="count" fill="rgb(var(--ink))" maxBarSize={28} animationDuration={900} />
                 </BarChart>
               </ResponsiveContainer>
             </div>

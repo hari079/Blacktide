@@ -494,17 +494,21 @@ def main() -> None:
     t0 = time.time()
     coast_ = coast()
     ports = Ports.from_db(a.dsn)
+    # One day at a time: a day is ~3 M raw fixes, 90 days would not fit in memory at once. Grids are built
+    # per day anyway (thinned to the live reporting rate), so the result is the same as loading all first.
     log("loading DMA days")
-    df = load_dma(days_of(a.train) + days_of(a.calib) + days_of(a.test))
-    df["vessel_class"] = df["vessel_class"].replace({"sar": "other", "military": "other"})
-    log(f"{len(df):,} fixes, {df['mmsi'].nunique():,} vessels")
     all_grids: dict[str, list[Grid]] = {"train": [], "calib": [], "test": []}
+    n_fixes, vessels = 0, set()
     for spec, name in ((a.train, "train"), (a.calib, "calib"), (a.test, "test")):
         for day in days_of(spec):
-            part = df[df["source"] == f"dma:{day}"]
+            part = load_dma([day])
+            part["vessel_class"] = part["vessel_class"].replace({"sar": "other", "military": "other"})
+            n_fixes += len(part)
+            vessels.update(part["mmsi"].unique().tolist())
             all_grids[name] += list(grids(part, thin_median_s=LIVE_MEDIAN_S, seed=int(day.replace('-', '')) % 100_000))
+            del part
         log(f"{name}: {len(all_grids[name])} vessel grids")
-    del df
+    log(f"{n_fixes:,} fixes, {len(vessels):,} vessels")
 
     if a.only == "lanes":
         lane_results: dict[str, Any] = {}

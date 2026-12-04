@@ -194,11 +194,11 @@ export function Radar({ size = 120, blips = [], className }: { size?: number; bl
   return (
     <div className={clsx("relative", className)} style={{ width: size, height: size }} aria-hidden>
       <svg viewBox="0 0 100 100" className="absolute inset-0 h-full w-full">
-        {[48, 34, 20].map((r) => <circle key={r} cx="50" cy="50" r={r} fill="none" stroke="#34343c" strokeWidth="0.6" />)}
-        <path d="M50 2v96M2 50h96" stroke="#26262c" strokeWidth="0.5" />
+        {[48, 34, 20].map((r) => <circle key={r} cx="50" cy="50" r={r} fill="none" stroke="rgb(var(--line-2))" strokeWidth="0.6" />)}
+        <path d="M50 2v96M2 50h96" stroke="rgb(var(--line))" strokeWidth="0.5" />
       </svg>
       <div className="absolute inset-0 animate-sweep rounded-full"
-        style={{ background: "conic-gradient(from 0deg, rgba(237,237,239,.22), rgba(237,237,239,0) 70deg, transparent 360deg)" }} />
+        style={{ background: "conic-gradient(from 0deg, rgb(var(--ink) / .22), rgb(var(--ink) / 0) 70deg, transparent 360deg)" }} />
       {blips.map((b, i) => (
         <span key={i} className="absolute h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-ink"
           style={{ left: `${b.x}%`, top: `${b.y}%` }}>

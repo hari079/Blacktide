@@ -5,6 +5,7 @@ import { createContext, useContext, useState, type ReactNode } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { api, fmt, type Page, type S } from "./api";
 import { useAuth } from "./auth";
+import { ThemeToggle } from "./theme";
 import { Logo } from "./ui";
 
 const TABS = [
@@ -105,6 +106,7 @@ export default function Layout() {
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Vessel, MMSI, IMO" className="w-40 bg-transparent text-[13px] outline-none placeholder:text-ink-3" />
               <kbd className="font-mono text-[10px] text-ink-3">↵</kbd>
             </form>
+            <ThemeToggle />
             <button className="icon-btn relative" aria-label={`${urgent} urgent anomalies`} onClick={() => nav("/anomalies")}>
               <Bell size={15} />
               {urgent > 0 && <span className="absolute -right-1.5 -top-1.5 grid h-4 min-w-4 place-items-center bg-critical px-1 font-mono text-[9px] font-medium text-white">{urgent > 49 ? "50+" : urgent}</span>}

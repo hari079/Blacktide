@@ -1,26 +1,33 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { AlertTriangle, BadgeCheck, Bot, ChevronDown, CircleCheck, CircleSlash, Download, FileSearch, Info, Loader2, RefreshCw, ShieldCheck, Sparkles } from "lucide-react";
+import { AlertTriangle, BadgeCheck, Bot, ChevronDown, CircleCheck, CircleSlash, Download, FileSearch, Info, Loader2, RefreshCw, ShieldCheck, Sparkles, Zap } from "lucide-react";
 import { Fragment, useEffect, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, fmt, type Envelope, type S } from "../api";
+import InvestigationMap from "../components/InvestigationMap";
+import { AgentRuns, PlanPanel, Repairs, agentLabel, type AgentRun, type PlanView, type Repair, type TriggerInfo } from "../components/InvestigationWork";
 import { Card, CardHeader, Empty, ErrorBox, Segmented, Spinner } from "../ui";
 
 type Inv = S["InvestigationOut"];
-interface ClaimT { id: string; kind: string; text: string; section: string; evidence_ids: string[]; explanation?: string | null; source: Record<string, unknown> }
+interface EvidenceMeta { metric_name: string; sql_query_id: string; confidence: number; time_window?: { start?: string | null; end?: string | null } | null }
+interface ClaimT { id: string; kind: string; text: string; section: string; evidence_ids: string[]; explanation?: string | null; source: Record<string, unknown>; evidence?: EvidenceMeta | null }
 interface Report {
   title: string; question: string | null; window: { start: string; end: string; name: string };
   answer: { narrative: string; narrative_source: string; claim_ids: string[]; focus: string[] };
   sections: { id: string; title: string; claim_ids: string[] }[]; claims: ClaimT[];
   evidence_table: { claim: string; validation: string; source: Record<string, unknown>; evidence_ids: string[] }[];
   validation_status: string; validation_counts: Record<string, number>; resolution?: { method: string };
-  plain?: Plain;
+  plain?: Plain; mode?: "vessel" | "fleet" | "mixed";
+  plan?: PlanView | null; agent_runs?: AgentRun[]; repairs?: Repair[];
+  rejected_evidence?: { metric_name?: string | null; agent?: string | null; reason: string }[];
+  origin?: "analyst" | "trigger"; trigger?: TriggerInfo | null;
 }
 interface PlainPoint { group: "warnings" | "clean" | "context"; tone: "alert" | "ok" | "info"; label: string | null; text: string; claim_ids: string[] }
 interface PlainBlock { mmsi: number; name: string; headline: string; headline_claim_ids: string[]; points: PlainPoint[] }
 interface Plain {
   vessels: PlainBlock[];
   fleet?: PlainBlock;
+  fleets?: PlainBlock[];
   glossary: { term: string; meaning: string }[]; method: string;
 }
 
@@ -43,14 +50,15 @@ const TONE = {
 function PlainAnswer({ plain }: { plain: Plain }) {
   return (
     <div className="space-y-5">
-      {[...(plain.fleet ? [plain.fleet] : []), ...plain.vessels].map((v) => {
+      {[...(plain.fleets ?? (plain.fleet ? [plain.fleet] : [])), ...plain.vessels].map((v, bi) => {
+        const isFleet = bi < (plain.fleets?.length ?? (plain.fleet ? 1 : 0));
         const groups = [
           { id: "warnings", title: "What was flagged", items: v.points.filter((p) => p.group === "warnings") },
           { id: "clean", title: "What looks normal", items: v.points.filter((p) => p.group === "clean") },
-          { id: "context", title: plain.fleet === v ? "Context" : "Background", items: v.points.filter((p) => p.group === "context") },
+          { id: "context", title: isFleet ? "Context" : "Background", items: v.points.filter((p) => p.group === "context") },
         ].filter((g) => g.items.length);
         return (
-          <div key={`${v.mmsi}-${v.name}`}>
+          <div key={`${bi}-${v.mmsi}-${v.name}`}>
             <p className="text-[17px] font-medium leading-relaxed text-ink">{v.headline}</p>
             {groups.map((g) => (
               <div key={g.id} className="mt-4">
@@ -183,9 +191,37 @@ function Unanswered({ inv }: { inv: Inv }) {
   );
 }
 
+/** The run at a glance: how much was checked, by whom, and how long it took. */
+function StatStrip({ inv, r }: { inv: Inv; r: Report }) {
+  const runs = r.agent_runs ?? [];
+  const verified = r.validation_counts.verified ?? 0;
+  const secs = inv.completed_at ? (new Date(inv.completed_at).getTime() - new Date(inv.created_at).getTime()) / 1000 : null;
+  const tiles = [
+    { k: "Claims verified", v: `${verified}/${r.claims.length}`, bar: r.claims.length ? verified / r.claims.length : 0 },
+    { k: "Specialists", v: String(new Set(runs.map((x) => x.agent)).size || "—"), sub: [...new Set(runs.map((x) => agentLabel(x.agent)))].join(", ") },
+    { k: "Tool calls", v: String(runs.reduce((a, x) => a + (x.tool_calls ?? 0), 0) || "—"), sub: `${runs.reduce((a, x) => a + (x.steps?.length ?? 0), 0)} reasoning steps` },
+    { k: "Evidence items", v: String(runs.reduce((a, x) => a + x.evidence, 0) || "—"), sub: r.rejected_evidence?.length ? `${r.rejected_evidence.length} refused` : "all typed and checked" },
+    { k: "Correction rounds", v: String(r.repairs?.length ?? 0), sub: r.repairs?.length ? "validator sent claims back" : "first check passed" },
+    { k: "Time", v: secs != null ? `${secs.toFixed(1)} s` : "—", sub: r.plan?.source ? `plan: ${r.plan.source}` : undefined },
+  ];
+  return (
+    <div className="stagger mt-4 grid grid-cols-2 gap-px border border-line bg-line sm:grid-cols-3 xl:grid-cols-6">
+      {tiles.map((t, i) => (
+        <div key={t.k} style={{ "--i": i } as React.CSSProperties} className="bg-panel px-3 py-2.5">
+          <div className="label">{t.k}</div>
+          <div className="num mt-1 text-[20px] text-ink">{t.v}</div>
+          {t.bar != null ? (
+            <div className="mt-1.5 h-1 bg-line"><div className="h-1 origin-left animate-growx bg-good" style={{ width: `${t.bar * 100}%` }} /></div>
+          ) : t.sub && <div className="mt-0.5 truncate text-[10.5px] text-ink-3" title={t.sub}>{t.sub}</div>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function ReportView({ inv }: { inv: Inv }) {
   const [pdfBusy, setPdfBusy] = useState(false);
-  if (inv.status === "running") return <Spinner label="Agents are working: data quality, analytics, route intelligence, validation…" />;
+  if (inv.status === "running") return <Spinner label="Planning the checks, gathering evidence, validating every claim…" />;
   if (inv.status === "failed") return <ErrorBox error={inv.error ?? "Investigation failed"} />;
   if (inv.status === "unanswered") return <Unanswered inv={inv} />;
   if (inv.status === "blocked" || !inv.report) {
@@ -215,6 +251,12 @@ function ReportView({ inv }: { inv: Inv }) {
         <div>
           <h2 className="text-xl font-semibold tracking-tight">{r.title}</h2>
           <div className="mt-1 text-xs text-ink-3">{fmt.time(r.window.start)} → {fmt.time(r.window.end)} · {r.resolution?.method}</div>
+          {r.origin === "trigger" && r.trigger && (
+            <div className="mt-2 inline-flex flex-wrap items-center gap-1.5 bg-brand-50 px-2.5 py-1 text-[12px] text-brand-700">
+              <Zap size={13} /><b>Automatic brief</b> · started by the {r.trigger.sender_name} agent's signed trigger:
+              {" "}{fmt.label(r.trigger.anomaly_type)} ({r.trigger.severity}){r.trigger.summary ? ` · ${r.trigger.summary}` : ""}
+            </div>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-full bg-good/10 px-3 py-1.5 text-xs font-semibold text-good">
@@ -223,8 +265,10 @@ function ReportView({ inv }: { inv: Inv }) {
           <button className="link-btn" onClick={exportPdf} disabled={pdfBusy}><Download size={13} />{pdfBusy ? "Exporting…" : "PDF"}</button>
         </div>
       </div>
+      <StatStrip inv={inv} r={r} />
       {r.question && <div className="mt-4 rounded-2xl bg-panel-2 px-4 py-3 text-sm italic text-ink-2">“{r.question}”</div>}
       <AiAnswer inv={inv} />
+      <InvestigationMap mmsi={((r.resolution as { vessels?: number[] } | undefined)?.vessels ?? inv.mmsi ?? []).slice(0, 5)} />
       <div className="mt-4 rounded-3xl border border-line bg-panel-2 p-5">
         <div className="mb-3 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-brand-600"><Sparkles size={13} />Verified summary</div>
         {r.plain ? (
@@ -246,6 +290,9 @@ function ReportView({ inv }: { inv: Inv }) {
           </>
         )}
       </div>
+      {r.plan && <PlanPanel plan={r.plan} />}
+      {r.agent_runs && r.agent_runs.length > 0 && <AgentRuns runs={r.agent_runs} />}
+      {r.repairs && <Repairs repairs={r.repairs} rejected={r.rejected_evidence ?? []} />}
       {r.sections.map((s) => (
         <section key={s.id} className="mt-6">
           <h3 className="label mb-2">{s.title}{s.id === r.sections[0]?.id ? " · verified facts" : ""}</h3>
@@ -258,7 +305,13 @@ function ReportView({ inv }: { inv: Inv }) {
                   <div className="min-w-0 flex-1">
                     <div className="text-sm">{c.text}</div>
                     {c.explanation && <div className="mt-0.5 text-xs text-ink-3">why: {c.explanation}</div>}
-                    <div className="mt-0.5 text-[11px] text-ink-3">{String(c.source.agent)} / {String(c.source.tool)}{c.evidence_ids.length ? ` · ${c.evidence_ids.join(", ")}` : ""}</div>
+                    <div className="mt-0.5 text-[11px] text-ink-3">{agentLabel(String(c.source.agent))} / {String(c.source.tool)}{c.evidence_ids.length ? ` · ${c.evidence_ids.join(", ")}` : ""}</div>
+                    {c.evidence && (
+                      <div className="mt-0.5 flex flex-wrap gap-x-3 font-mono text-[10.5px] text-ink-3" title="Typed evidence: the validator re-runs this registered query with the logged parameters">
+                        <span>metric={c.evidence.metric_name}</span><span>query={c.evidence.sql_query_id}</span>
+                        <span>confidence={c.evidence.confidence.toFixed(2)}</span>
+                      </div>
+                    )}
                   </div>
                   <span className={clsx("flex shrink-0 items-center gap-1 text-[11px] font-semibold", status[id] === "verified" ? "text-good" : "text-critical")}>
                     <BadgeCheck size={14} />{status[id]}
@@ -269,7 +322,7 @@ function ReportView({ inv }: { inv: Inv }) {
           </div>
         </section>
       ))}
-      <div className="mt-6 text-xs text-ink-3">{inv.trace.length} signed agent messages · every claim was re-queried by the independent validator before release.</div>
+      <div className="mt-6 text-xs text-ink-3">{inv.trace.length} signed agent messages · every claim was re-queried by the independent validator before release{r.repairs?.length ? `, after ${r.repairs.length} correction round${r.repairs.length === 1 ? "" : "s"}` : ""}.</div>
     </div>
   );
 }
@@ -294,7 +347,11 @@ export default function Investigations() {
   }, [params, setParams]);
   const [mmsi, setMmsi] = useState("");
   const [window, setWindow] = useState<"6h" | "24h" | "7d">("24h");
-  const list = useQuery({ queryKey: ["investigations"], queryFn: () => api<Envelope<Inv[]>>("/investigations", { query: { limit: 30 } }) });
+  const [origin, setOrigin] = useState<"all" | "analyst" | "trigger">("all");
+  const list = useQuery({
+    queryKey: ["investigations", origin], refetchInterval: 15000,  // automatic briefs arrive without a click
+    queryFn: () => api<Envelope<Inv[]>>("/investigations", { query: { limit: 30, ...(origin === "all" ? {} : { origin }) } }),
+  });
   const current = useQuery({
     enabled: !!id, queryKey: ["investigation", id],
     queryFn: () => api<Envelope<Inv>>(`/investigations/${id}`),
@@ -335,15 +392,19 @@ export default function Investigations() {
         </Card>
         <Card>
           <CardHeader title="History" right={<span />} />
-          {list.isLoading ? <Spinner /> : (list.data?.data ?? []).length === 0 ? <Empty>No investigations yet.</Empty> : (
+          <div className="mb-3"><Segmented value={origin} onChange={setOrigin} options={[{ value: "all", label: "All" }, { value: "analyst", label: "Asked" }, { value: "trigger", label: "Automatic briefs" }]} /></div>
+          {list.isLoading ? <Spinner /> : (list.data?.data ?? []).length === 0 ? <Empty>{origin === "trigger" ? "No automatic briefs yet. They start when a data agent signs a trigger for a severe finding." : "No investigations yet."}</Empty> : (
             <div className="space-y-1.5">
               {list.data!.data.map((i) => (
                 <Link key={i.id} to={`/investigations/${i.id}`} className={clsx("block rounded-2xl px-3 py-2 text-sm hover:bg-brand-50/60", i.id === id && "bg-brand-50")}>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate">{i.question ?? `MMSI ${i.mmsi?.join(", ")}`}</span>
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      {i.origin === "trigger" && <Zap size={12} className="shrink-0 text-brand-500" aria-label="Automatic brief" />}
+                      <span className="truncate">{i.question ?? `MMSI ${i.mmsi?.join(", ")}`}</span>
+                    </span>
                     <span className={clsx("shrink-0 text-[11px] font-semibold capitalize", i.status === "validated" ? "text-good" : i.status === "running" ? "text-ink-2" : i.status === "unanswered" ? "text-warning" : "text-critical")}>{i.status}</span>
                   </div>
-                  <div className="text-[11px] text-ink-3">{fmt.ago(i.created_at)} · {i.created_by}</div>
+                  <div className="text-[11px] text-ink-3">{fmt.ago(i.created_at)} · {i.origin === "trigger" ? "automatic brief" : i.created_by}</div>
                 </Link>
               ))}
             </div>

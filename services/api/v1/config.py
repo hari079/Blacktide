@@ -43,6 +43,8 @@ class ApiSettings(BaseSettings):
     # "kafka" streams positions from ais.clean; "db" polls vessel_latest (no broker needed).
     realtime_source: Literal["kafka", "db"] = Field(default="kafka", validation_alias=_env("REALTIME_SOURCE"))
     ws_max_connections: int = Field(default=1000, validation_alias=_env("WS_MAX_CONNECTIONS"))
+    # Serious findings from the data agents start automatic investigations (signed triggers).
+    agent_triggers: bool = Field(default=True, validation_alias=_env("AGENT_TRIGGERS"))
 
     db_pool_min: int = 1
     db_pool_max: int = Field(default=10, validation_alias=_env("DB_POOL_MAX"))

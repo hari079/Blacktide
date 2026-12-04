@@ -78,7 +78,8 @@ INTENT_WORDS: dict[str, tuple[str, ...]] = {
     "traffic": ("busy", "busiest", "traffic", "active", "density", "present", "operating", "vessels in",
                 "ships in", "boats in"),
     "speed": ("fastest", "quickest", "slowest", "highest speed", "top speed", "max speed", "maximum speed",
-              "lowest speed", "how fast", "knots", "speed of", "travelling at", "traveling at", "moving at"),
+              "lowest speed", "how fast", "knots", "speed of", "travelling at", "traveling at", "moving at",
+              "slowing", "slowed down", "speeding up", "average speed"),
 }
 SLOW_WORDS = ("slowest", "lowest speed")
 # Topics AquaTrace has no data for: such questions are declined with the reason, never guessed at.
@@ -363,7 +364,8 @@ async def anomalies(conn: Conn, s: dict[str, Any], start: datetime, end: datetim
         summary = a["evidence"].get("summary", a["type"])
         out.append(draft("anomaly", f"Anomaly #{a['id']}, {who}: {a['type']}, {a['severity']}, {a['status']}. {summary}",
                          {"id": a["id"], "type": a["type"], "severity": a["severity"], "status": a["status"],
-                          "mmsi": a["mmsi"], "name": a["name"], "detail": evidence_detail(a["evidence"])},
+                          "mmsi": a["mmsi"], "name": a["name"], "detail": evidence_detail(a["evidence"]),
+                          "score": None if a["score"] is None else float(a["score"]), "summary": summary},
                          {"type": "anomaly", "id": a["id"], "mmsi": a["mmsi"], "anomaly_type": a["type"],
                           "severity": a["severity"], "name": a["name"]},
                          {**src, "method": a["method"]}, "anomalies", [f"anomaly:{a['id']}"]))
@@ -390,7 +392,8 @@ async def risk(conn: Conn, s: dict[str, Any], end: datetime) -> list[Draft]:
     sql = RISK_LATEST.format(lookback=RISK_LOOKBACK, cols="l.level AS level, count(*) AS n", extra="GROUP BY 1")
     levels = {r["level"]: int(r["n"]) for r in await rows(conn, sql, params)}
     rated = sum(levels.values())
-    base = {"type": "fleet_risk_count", "regions": regions, "classes": classes, "end": end.isoformat()}
+    base = {"type": "fleet_risk_count", "regions": regions, "classes": classes, "end": end.isoformat(),
+            "lookback": RISK_LOOKBACK}
     out = [draft("count", f"{rated} {scope_desc(s)} had a risk rating computed in the {RISK_LOOKBACK} before the "
                           "end of the window.", rated, {**base, "level": None, "expected": rated},
                  src, "risk")]

@@ -2,11 +2,49 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Palette as RGB channels, so Tailwind's opacity modifiers (bg-ink/60) keep working. */
 :root {
   color-scheme: dark;
-  --canvas: #08080a;
+  --ink: 237 237 239; --ink-2: 161 161 170; --ink-3: 113 113 122;
+  --canvas: 8 8 10; --panel: 15 15 18; --panel-2: 20 20 24; --panel-3: 27 27 32;
+  --line: 38 38 44; --line-2: 52 52 60; --line-3: 74 74 82;
+  --brand-50: 23 23 27; --brand-100: 31 31 36; --brand-200: 44 44 51; --brand-400: 161 161 170;
+  --brand-500: 212 212 216; --brand-600: 237 237 239; --brand-700: 255 255 255;
+  --s1: 59 143 240; --s2: 240 122 69; --s3: 34 196 138; --s4: 242 176 30;
+  --good: 34 197 94; --warning: 242 176 30; --serious: 240 122 69; --critical: 239 68 68;
   --grid: rgba(255, 255, 255, 0.035);
+  --tick: rgba(255, 255, 255, 0.28); --tick-hover: rgba(255, 255, 255, 0.85);
+  --shadow-card: 0 0 0 1px rgba(255,255,255,0.02), 0 24px 48px -32px rgba(0,0,0,0.9);
+  --shadow-glow: 0 0 0 1px rgba(255,255,255,0.06), 0 0 40px -12px rgba(255,255,255,0.18);
+  --shadow-pop: 0 12px 30px rgba(0,0,0,.6);
 }
+
+/* Light: the same hierarchy on paper. Status and series colours step darker to keep contrast on white. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --ink: 24 24 27; --ink-2: 82 82 91; --ink-3: 113 113 122;
+  --canvas: 247 247 248; --panel: 255 255 255; --panel-2: 244 244 245; --panel-3: 236 236 239;
+  --line: 228 228 231; --line-2: 212 212 216; --line-3: 161 161 170;
+  --brand-50: 244 244 245; --brand-100: 236 236 239; --brand-200: 222 222 226; --brand-400: 113 113 122;
+  --brand-500: 82 82 91; --brand-600: 39 39 42; --brand-700: 9 9 11;
+  --s1: 37 118 214; --s2: 222 98 42; --s3: 16 158 107; --s4: 196 138 0;
+  --good: 22 163 74; --warning: 180 113 6; --serious: 210 85 26; --critical: 220 38 38;
+  --grid: rgba(0, 0, 0, 0.045);
+  --tick: rgba(0, 0, 0, 0.25); --tick-hover: rgba(0, 0, 0, 0.8);
+  --shadow-card: 0 0 0 1px rgba(0,0,0,0.02), 0 18px 40px -30px rgba(15,15,30,0.25);
+  --shadow-glow: 0 0 0 1px rgba(0,0,0,0.06), 0 8px 24px -12px rgba(0,0,0,0.25);
+  --shadow-pop: 0 12px 30px rgba(15,15,30,.14);
+}
+
+/* Theme switch without View Transitions: cross-fade every colour for a moment. */
+.theme-fade, .theme-fade *, .theme-fade *::before, .theme-fade *::after {
+  transition: background-color .4s ease, border-color .4s ease, color .4s ease, fill .4s ease, stroke .4s ease,
+    box-shadow .4s ease !important;
+}
+/* With View Transitions, theme.tsx grows the new theme as a circle from the toggle; no default cross-fade. */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+::view-transition-old(root) { z-index: 1; }
+::view-transition-new(root) { z-index: 2; }
 
 html, body, #root { min-height: 100%; }
 
@@ -21,9 +59,9 @@ body {
   background-attachment: fixed;
 }
 
-::selection { background: rgba(255, 255, 255, 0.85); color: #08080a; }
+::selection { background: rgb(var(--ink) / 0.85); color: rgb(var(--canvas)); }
 
-* { scrollbar-width: thin; scrollbar-color: #34343c transparent; }
+* { scrollbar-width: thin; scrollbar-color: rgb(var(--line-2)) transparent; }
 
 @layer components {
   /* Panels: flat, hairline-bordered, square. */
@@ -33,21 +71,21 @@ body {
   /* Corner ticks, the signature of the style: they light up on hover. */
   .frame::before, .frame::after {
     content: ""; position: absolute; width: 9px; height: 9px; pointer-events: none;
-    border-color: rgba(255, 255, 255, 0.28); transition: border-color .25s ease, width .25s ease, height .25s ease;
+    border-color: var(--tick); transition: border-color .25s ease, width .25s ease, height .25s ease;
   }
   .frame::before { top: -1px; left: -1px; border-top-width: 1px; border-left-width: 1px; }
   .frame::after { bottom: -1px; right: -1px; border-bottom-width: 1px; border-right-width: 1px; }
-  .frame:hover::before, .frame:hover::after { border-color: rgba(255, 255, 255, 0.85); width: 14px; height: 14px; }
+  .frame:hover::before, .frame:hover::after { border-color: var(--tick-hover); width: 14px; height: 14px; }
 
   /* Navigation and buttons. */
   .pill { @apply inline-flex items-center gap-1.5 px-3 py-1.5 text-[13px] font-medium transition-colors; }
-  .pill-active { @apply text-ink; box-shadow: inset 0 -1px 0 #ededef; }
+  .pill-active { @apply text-ink; box-shadow: inset 0 -1px 0 rgb(var(--ink)); }
   .pill-idle { @apply text-ink-3 hover:text-ink; }
   .chip { @apply inline-flex items-center gap-1 border border-line bg-panel-2 px-2.5 py-1 font-mono text-[11px] uppercase tracking-wider text-ink-2 transition-colors hover:border-line-2 hover:text-ink; }
   .chip-active { @apply border-ink bg-ink text-canvas hover:text-canvas; }
   .icon-btn { @apply grid h-8 w-8 place-items-center border border-line bg-panel text-ink-2 transition-colors hover:border-line-2 hover:text-ink; }
-  .btn-primary { @apply inline-flex items-center justify-center gap-2 bg-ink px-4 py-2 text-[13px] font-medium text-canvas transition-all hover:bg-white hover:shadow-glow disabled:opacity-40 disabled:hover:shadow-none; }
-  .btn-ghost { @apply inline-flex items-center justify-center gap-2 border border-line-2 px-4 py-2 text-[13px] font-medium text-ink transition-colors hover:border-ink hover:bg-white/[0.03]; }
+  .btn-primary { @apply inline-flex items-center justify-center gap-2 bg-ink px-4 py-2 text-[13px] font-medium text-canvas transition-all hover:bg-brand-700 hover:shadow-glow disabled:opacity-40 disabled:hover:shadow-none; }
+  .btn-ghost { @apply inline-flex items-center justify-center gap-2 border border-line-2 px-4 py-2 text-[13px] font-medium text-ink transition-colors hover:border-ink hover:bg-ink/[0.03]; }
   .link-btn { @apply inline-flex items-center gap-1 border border-line px-2.5 py-1.5 font-mono text-[11px] uppercase tracking-wider text-ink-2 transition-colors hover:border-ink hover:text-ink; }
 
   /* Type. */
@@ -59,7 +97,7 @@ body {
 
   .insight { @apply flex items-center gap-2 border-t border-line pt-3 text-[12.5px] text-ink-2; }
   .input { @apply w-full border border-line bg-panel-2 px-3 py-2.5 text-sm text-ink outline-none transition-colors placeholder:text-ink-3 focus:border-ink/60; }
-  .table-row { @apply border-b border-line transition-colors hover:bg-white/[0.025]; }
+  .table-row { @apply border-b border-line transition-colors hover:bg-ink/[0.025]; }
   .status-pill { @apply inline-flex items-center gap-1.5 border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider; }
 }
 
@@ -69,7 +107,7 @@ body {
 
 /* Live indicator: a solid dot with an expanding ring. */
 .live-dot { @apply relative inline-block h-1.5 w-1.5 rounded-full bg-good; }
-.live-dot::after { content: ""; position: absolute; inset: 0; border-radius: 9999px; background: #22c55e; animation: ping2 2.2s cubic-bezier(0, 0, .2, 1) infinite; }
+.live-dot::after { content: ""; position: absolute; inset: 0; border-radius: 9999px; background: rgb(var(--good)); animation: ping2 2.2s cubic-bezier(0, 0, .2, 1) infinite; }
 
 /* Staggered entrance: set --i on children of .stagger. */
 .stagger > * { animation: rise .6s cubic-bezier(.2, .7, .2, 1) both; animation-delay: calc(var(--i, 0) * 70ms); }
@@ -77,13 +115,14 @@ body {
 /* Dashed hairline used by the pipeline diagram. */
 .flow-line { stroke-dasharray: 4 8; animation: dash 1.2s linear infinite; }
 
-/* Map chrome on the dark basemap. */
-.maplibregl-popup-content { background: #141418 !important; color: #ededef !important; border: 1px solid #34343c; border-radius: 2px !important; padding: 8px 10px !important; box-shadow: 0 12px 30px rgba(0,0,0,.6) !important; }
-.maplibregl-popup-tip { border-top-color: #34343c !important; border-bottom-color: #34343c !important; }
-.maplibregl-ctrl-group { background: #141418 !important; border: 1px solid #34343c; border-radius: 2px !important; box-shadow: none !important; }
+/* Map chrome, following the theme. */
+.maplibregl-popup-content { background: rgb(var(--panel-2)) !important; color: rgb(var(--ink)) !important; border: 1px solid rgb(var(--line-2)); border-radius: 2px !important; padding: 8px 10px !important; box-shadow: var(--shadow-pop) !important; }
+.maplibregl-popup-tip { border-top-color: rgb(var(--line-2)) !important; border-bottom-color: rgb(var(--line-2)) !important; }
+.maplibregl-ctrl-group { background: rgb(var(--panel-2)) !important; border: 1px solid rgb(var(--line-2)); border-radius: 2px !important; box-shadow: none !important; }
 .maplibregl-ctrl-group button { filter: invert(1); }
-.maplibregl-ctrl-attrib { background: rgba(8,8,10,.7) !important; color: #71717a !important; }
-.maplibregl-ctrl-attrib a { color: #a1a1aa !important; }
+:root[data-theme="light"] .maplibregl-ctrl-group button { filter: none; }
+.maplibregl-ctrl-attrib { background: rgb(var(--canvas) / .7) !important; color: rgb(var(--ink-3)) !important; }
+.maplibregl-ctrl-attrib a { color: rgb(var(--ink-2)) !important; }
 
 /* Horizontal rails scroll without a visible scrollbar. */
 .no-scrollbar { scrollbar-width: none; }

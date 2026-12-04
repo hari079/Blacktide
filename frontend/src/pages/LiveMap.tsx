@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, fmt, type Envelope, type S } from "../api";
 import VesselMap, { type Overlay } from "../components/VesselMap";
+import { useVesselFindings } from "../findings";
 import { REGIONS, useFilters } from "../Layout";
 import { CLASS_COLOR, ClassDot, LevelBadge, OTHER_COLOR, Spinner } from "../ui";
 import { useStream, type View } from "../useStream";
@@ -21,7 +22,7 @@ function Drawer({ mmsi, onClose, setOverlay }: { mmsi: number; onClose: () => vo
         api<Envelope<S["Prediction"]>>(`/vessels/${mmsi}/predict`, { query: { horizon_minutes: 60 } }),
       ]);
       setOverlay({
-        track: t.data.geometry ? { type: "Feature", geometry: t.data.geometry as GeoJSON.Geometry, properties: {} } : null,
+        track: t.data.geometry ? { type: "Feature", geometry: t.data.geometry as GeoJSON.Geometry, properties: t.data.properties } : null,
         cone: (pr.data.cone as GeoJSON.Geometry | null) ?? null,
         prediction: pr.data.available ? pr.data.points : [],
       });
@@ -70,6 +71,7 @@ export default function LiveMap() {
   const [overlay, setOverlay] = useState<Overlay>({});
   const [lanesOn, setLanesOn] = useState(false);
   const stream = useStream(view ? { ...view, classes } : null);
+  const findings = useVesselFindings(selected);  // the selected ship's findings, drawn where they happened
   const lanes = useQuery({ enabled: lanesOn, queryKey: ["lanes"], queryFn: () => api<{ data: GeoJSON.FeatureCollection }>("/fleet/lanes", { query: { model: "lanes_live" } }) });
   const vessels = useMemo(() => [...stream.vessels.values()], [stream.vessels]);
   const counts = useMemo(() => {
@@ -88,7 +90,8 @@ export default function LiveMap() {
     <div className="glass relative h-[calc(100vh-170px)] min-h-[520px] overflow-hidden !p-0">
       <VesselMap vessels={vessels} clusters={stream.clusters} mode={stream.mode} center={r.center} zoom={r.zoom}
         onView={(bbox, zoom) => setView({ bbox, zoom })} onSelect={(m) => { setSelected(m); setOverlay({}); }}
-        selected={selected} overlay={{ ...overlay, lanes: lanesOn ? lanes.data?.data : null }} className="h-full w-full" />
+        selected={selected} overlay={{ ...overlay, lanes: lanesOn ? lanes.data?.data : null, findings: selected ? findings.data ?? [] : undefined }}
+        className="h-full w-full" legendClass="glass-strong absolute bottom-4 right-14 z-10 max-w-[260px] p-3 text-[11.5px]" />
 
       <aside className="glass-strong absolute left-4 top-4 z-10 w-[290px] max-w-[calc(100%-2rem)] p-5">
         <div className="flex items-center justify-between">

@@ -62,7 +62,7 @@ VALUES (%(mmsi)s, %(type)s, %(severity)s, %(score)s, now(), %(window_start)s, %(
 ON CONFLICT (dedupe_key) WHERE dedupe_key IS NOT NULL DO UPDATE SET
     window_end = EXCLUDED.window_end, evidence = EXCLUDED.evidence,
     severity = EXCLUDED.severity, score = EXCLUDED.score
-RETURNING (xmax = 0) AS inserted
+RETURNING id, (xmax = 0) AS inserted
 """
 
 
@@ -161,6 +161,19 @@ class AnalyticsWorker:
             row = await cur.fetchone()
             if row and row["inserted"]:
                 log.created[f.type] += 1
+                await self.trigger(conn, row["id"], f)
+
+    async def trigger(self, conn: Conn, anomaly_id: int, f: det.Finding) -> None:
+        """A serious new finding asks the investigation agents for an automatic brief (signed trigger)."""
+        from investigation import triggers
+
+        if not triggers.qualifies(f.type, f.severity):
+            return
+        try:
+            if await triggers.publish(conn, anomaly_id, f.mmsi, f.type, f.severity, (f.evidence or {}).get("summary")):
+                logger.info("trigger published for anomaly %s (%s, %s)", anomaly_id, f.type, f.severity)
+        except psycopg.Error as exc:  # the outbox is optional: detection never fails because of it
+            logger.warning("trigger not published for anomaly %s: %s", anomaly_id, exc)
 
     async def finish(self, conn: Conn, log: RunLog, error: str | None = None) -> None:
         await conn.execute(

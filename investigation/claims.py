@@ -25,6 +25,14 @@ class Claim:
     evidence_ids: list[str] = field(default_factory=list)
     section: str = "summary"
     explanation: str | None = None
+    evidence: dict[str, Any] | None = None  # the typed EvidenceItem the claim was built from
+
+    @classmethod
+    def from_evidence(cls, cid: str, item: Any) -> Claim:
+        """A claim is an evidence item with an id: its text is the item's templated statement and its
+        verification spec is exactly the item's registered query and parameters."""
+        return cls(cid, item.kind, item.statement, item.value, item.to_verify(), item.source,
+                   list(item.evidence_ids), item.section, None, item.model_dump())
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -43,6 +51,12 @@ class ClaimBook:
     def add(self, kind: ClaimKind, text: str, value: Any, verify: dict[str, Any], source: dict[str, Any],
             section: str, evidence_ids: list[str] | None = None) -> Claim:
         c = Claim(f"C{len(self.claims) + 1}", kind, text, value, verify, source, evidence_ids or [], section)
+        self.claims.append(c)
+        return c
+
+    def add_item(self, item: Any) -> Claim:
+        """Add a typed evidence item as the next claim."""
+        c = Claim.from_evidence(f"C{len(self.claims) + 1}", item)
         self.claims.append(c)
         return c
 

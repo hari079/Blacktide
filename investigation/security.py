@@ -49,7 +49,23 @@ ALLOWED: set[tuple[str, str, str]] = {
     ("explainability", "orchestrator", "result"),
     ("validator", "orchestrator", "result"),
     ("reporting", "orchestrator", "result"),
+    # dynamic planning: the planner writes a task DAG for the question
+    ("orchestrator", "planner", "plan_dag"),
+    # self-correction: the validator's discrepancies go back to the investigation agent, which drops the
+    # claim or has the specialist that produced it re-run the tool
+    ("orchestrator", "investigation", "validation_failed"),
+    ("orchestrator", "investigation", "revise"),
+    ("orchestrator", "data_quality", "requery"),
+    ("orchestrator", "analytics", "requery"),
+    ("orchestrator", "route_intelligence", "requery"),
+    ("orchestrator", "fleet", "requery"),
+    # event-driven triggers: data agents may ask the orchestrator for an automatic investigation
+    ("data.dark", "orchestrator", "trigger"),
+    ("data.vessels", "orchestrator", "trigger"),
+    ("data.rendezvous", "orchestrator", "trigger"),
+    ("data.fleet", "orchestrator", "trigger"),
 }
+TRIGGER_SENDERS = sorted(s for s, r, k in ALLOWED if k == "trigger")
 
 
 def master_secret() -> bytes:
@@ -169,7 +185,10 @@ class Quota:
         self.used += n
 
 
-AGENT_QUOTAS = {"orchestrator": 20, "planner": 5, "answer": 3, "fleet": 20, "data_quality": 20, "analytics": 30, "route_intelligence": 30,
-                "investigation": 5, "explainability": 5, "validator": 400, "reporting": 5}
-AGENT_TIMEOUT_S = {"orchestrator": 120, "planner": 15, "answer": 180, "fleet": 90, "data_quality": 30, "analytics": 60, "route_intelligence": 60,
-                   "investigation": 30, "explainability": 15, "validator": 60, "reporting": 30}
+# Tool calls per agent per investigation (shared by all of an agent's tasks); a specialist that reaches its
+# quota stops and passes on what it gathered. Timeouts cover the language-model steps.
+AGENT_QUOTAS = {"orchestrator": 30, "planner": 8, "answer": 3, "fleet": 30, "data_quality": 20, "analytics": 30,
+                "route_intelligence": 30, "investigation": 10, "explainability": 8, "validator": 400, "reporting": 5}
+AGENT_TIMEOUT_S = {"orchestrator": 300, "planner": 75, "answer": 180, "fleet": 120, "data_quality": 120,
+                   "analytics": 150, "route_intelligence": 150, "investigation": 30, "explainability": 15,
+                   "validator": 60, "reporting": 30}

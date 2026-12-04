@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, fmt, type S } from "../api";
 import { useAuth } from "../auth";
+import { ThemeToggle } from "../theme";
 import { REGIONS } from "../Layout";
 import { BarSpark, CountUp, Logo, Meter, Radar, StatusPill } from "../ui";
 
@@ -158,21 +159,21 @@ const CAPABILITIES = [
   { n: "1.2", icon: ScanSearch, title: "Explainable anomaly detection", text: "Fifteen rule detectors and an Isolation Forest flag collisions, dark periods, spoofed jumps and rendezvous, each with the evidence behind it." },
   { n: "1.3", icon: Route, title: "Trajectory forecasting", text: "Transformer and LSTM models forecast positions up to an hour ahead, with calibrated uncertainty cones, and are only served after beating Kalman." },
   { n: "1.4", icon: GitBranch, title: "Learned shipping lanes", text: "HDBSCAN learns lanes and their direction from real traffic, so off-lane and wrong-way movement stands out." },
-  { n: "1.5", icon: Brain, title: "Multi-agent investigations", text: "Ten cooperating agents answer questions about one ship or a whole sea area in plain language, and an independent validator re-checks every statement before release." },
+  { n: "1.5", icon: Brain, title: "Multi-agent investigations", text: "Eleven cooperating agents plan the checks a question needs, gather typed evidence about one ship or a whole sea area, and an independent validator re-runs every statement's query before release." },
   { n: "1.6", icon: Database, title: "Replayable data backbone", text: "Raw frames stay in Kafka for three days, and Spark computes rolling five-minute fleet metrics alongside the live path." },
 ];
 
 function Glyph({ k }: { k: number }) {
   // Small line drawings, one per capability, animated with a moving dash.
-  const common = { fill: "none", stroke: "#a1a1aa", strokeWidth: 1 };
+  const common = { fill: "none", stroke: "rgb(var(--ink-2))", strokeWidth: 1 };
   return (
     <svg viewBox="0 0 120 70" className="h-20 w-full" aria-hidden>
-      {k === 0 && <>{[30, 20, 10].map((r) => <circle key={r} cx="60" cy="35" r={r} {...common} />)}<path d="M60 35 L88 22" stroke="#ededef" strokeWidth="1.2" className="flow-line" /></>}
-      {k === 1 && <><path d="M10 50 L35 40 L55 46 L72 18 L90 38 L110 30" {...common} /><circle cx="72" cy="18" r="4" fill="none" stroke="#ef4444" /></>}
-      {k === 2 && <><path d="M10 55 C 30 55, 40 30, 60 30" {...common} /><path d="M60 30 C 80 30, 95 18, 112 12" stroke="#ededef" strokeWidth="1.2" fill="none" className="flow-line" /><path d="M60 30 L112 4 M60 30 L112 22" stroke="#34343c" strokeWidth="0.8" /></>}
-      {k === 3 && <>{[0, 1, 2].map((i) => <path key={i} d={`M5 ${20 + i * 15} C 40 ${10 + i * 15}, 80 ${30 + i * 15}, 115 ${20 + i * 15}`} {...common} />)}<path d="M5 35 C 40 25, 80 45, 115 35" stroke="#ededef" strokeWidth="1.2" fill="none" className="flow-line" /></>}
-      {k === 4 && <><rect x="20" y="12" width="30" height="20" {...common} /><rect x="70" y="12" width="30" height="20" {...common} /><rect x="45" y="44" width="30" height="18" stroke="#ededef" fill="none" /><path d="M35 32 L60 44 M85 32 L60 44" stroke="#ededef" className="flow-line" fill="none" /></>}
-      {k === 5 && <>{[0, 1, 2, 3, 4].map((i) => <rect key={i} x={12 + i * 20} y={20} width="14" height="30" {...common} />)}<path d="M5 35 H115" stroke="#ededef" className="flow-line" fill="none" /></>}
+      {k === 0 && <>{[30, 20, 10].map((r) => <circle key={r} cx="60" cy="35" r={r} {...common} />)}<path d="M60 35 L88 22" stroke="rgb(var(--ink))" strokeWidth="1.2" className="flow-line" /></>}
+      {k === 1 && <><path d="M10 50 L35 40 L55 46 L72 18 L90 38 L110 30" {...common} /><circle cx="72" cy="18" r="4" fill="none" stroke="rgb(var(--critical))" /></>}
+      {k === 2 && <><path d="M10 55 C 30 55, 40 30, 60 30" {...common} /><path d="M60 30 C 80 30, 95 18, 112 12" stroke="rgb(var(--ink))" strokeWidth="1.2" fill="none" className="flow-line" /><path d="M60 30 L112 4 M60 30 L112 22" stroke="rgb(var(--line-2))" strokeWidth="0.8" /></>}
+      {k === 3 && <>{[0, 1, 2].map((i) => <path key={i} d={`M5 ${20 + i * 15} C 40 ${10 + i * 15}, 80 ${30 + i * 15}, 115 ${20 + i * 15}`} {...common} />)}<path d="M5 35 C 40 25, 80 45, 115 35" stroke="rgb(var(--ink))" strokeWidth="1.2" fill="none" className="flow-line" /></>}
+      {k === 4 && <><rect x="20" y="12" width="30" height="20" {...common} /><rect x="70" y="12" width="30" height="20" {...common} /><rect x="45" y="44" width="30" height="18" stroke="rgb(var(--ink))" fill="none" /><path d="M35 32 L60 44 M85 32 L60 44" stroke="rgb(var(--ink))" className="flow-line" fill="none" /></>}
+      {k === 5 && <>{[0, 1, 2, 3, 4].map((i) => <rect key={i} x={12 + i * 20} y={20} width="14" height="30" {...common} />)}<path d="M5 35 H115" stroke="rgb(var(--ink))" className="flow-line" fill="none" /></>}
     </svg>
   );
 }
@@ -181,18 +182,18 @@ const PIPELINE = ["AISStream", "Producer", "Kafka ais.raw", "Writer", "Timescale
 
 // The agent picture on the landing page: a question travelling through the agents.
 const AGENT_NODES: [string, number, number][] = [
-  ["Question", 40, 110], ["Orchestrator", 175, 110], ["Planner", 320, 45], ["Fleet", 455, 45],
-  ["Data quality", 390, 110], ["Analytics", 390, 160], ["Route intel.", 390, 210],
+  ["Question", 40, 110], ["Orchestrator", 165, 110], ["Planner", 290, 110], ["Fleet", 430, 45],
+  ["Data quality", 430, 110], ["Analytics", 430, 160], ["Route intel.", 430, 210],
   ["Investigation", 600, 110], ["Explainability", 730, 110], ["Validator", 860, 110], ["Answer", 980, 110],
 ];
 const AGENT_PATHS = [
-  "M40 110 H175 C 240 110, 250 45, 320 45 H455 C 530 45, 540 110, 600 110 H980",
-  "M40 110 H175 C 280 110, 300 160, 390 160 C 490 160, 520 110, 600 110 H980",
+  "M40 110 H290 C 350 110, 360 45, 430 45 C 520 45, 540 110, 600 110 H980",
+  "M40 110 H290 C 350 110, 360 160, 430 160 C 510 160, 530 110, 600 110 H980",
 ];
 const AGENT_POINTS = [
-  { icon: Bot, title: "Ten specialised agents", text: "An orchestrator routes each question to a fleet lane or a ship lane, where specialists gather traffic, warnings, risk, speeds, movement and port calls." },
+  { icon: Bot, title: "Planned, then gathered", text: "A planner turns each question into a checked task graph. Specialists then run short tool loops over traffic, warnings, risk, speeds, movement and port calls, stopping once nothing is left to check." },
   { icon: Fingerprint, title: "Zero trust between agents", text: "Every message is signed with a per-agent key and checked against an allow-list, with replay protection and a hash-chained audit log." },
-  { icon: ShieldCheck, title: "Nothing unverified is released", text: "An independent validator re-runs every claim with its own queries. A single mismatch withholds the whole report." },
+  { icon: ShieldCheck, title: "Nothing unverified is released", text: "Every fact carries the query that produced it. The validator re-runs it; a mismatch is sent back to be re-queried or dropped, at most twice, and anything still wrong withholds the report." },
   { icon: Ban, title: "Honest about limits", text: "Questions no tool can check, such as weather or ship owners, are declined with the reason and suggestions, never guessed." },
 ];
 
@@ -201,27 +202,29 @@ function AgentFlow() {
     <svg viewBox="0 0 1020 240" className="h-auto w-full" role="img" aria-label="A question passing through the agents">
       {AGENT_PATHS.map((d, i) => (
         <g key={i}>
-          <path d={d} fill="none" stroke="#34343c" strokeWidth="1" />
-          <path d={d} fill="none" stroke="#ededef" strokeWidth="1.2" className="flow-line" opacity={0.55} />
-          <circle r="3.5" fill="#ededef">
+          <path d={d} fill="none" stroke="rgb(var(--line-2))" strokeWidth="1" />
+          <path d={d} fill="none" stroke="rgb(var(--ink))" strokeWidth="1.2" className="flow-line" opacity={0.55} />
+          <circle r="3.5" fill="rgb(var(--ink))">
             <animateMotion dur={`${5 + i * 1.3}s`} repeatCount="indefinite" path={d} begin={`${i * 1.6}s`} />
           </circle>
         </g>
       ))}
-      <path d="M175 110 C 280 110, 300 210, 390 210 C 490 210, 520 110, 600 110" fill="none" stroke="#34343c" strokeWidth="1" />
-      <path d="M175 110 H390 H600" fill="none" stroke="#34343c" strokeWidth="1" />
+      <path d="M290 110 C 350 110, 360 210, 430 210 C 510 210, 530 110, 600 110" fill="none" stroke="rgb(var(--line-2))" strokeWidth="1" />
+      <path d="M290 110 H600" fill="none" stroke="rgb(var(--line-2))" strokeWidth="1" />
+      <path d="M860 95 C 860 62, 600 62, 600 92" fill="none" stroke="rgb(var(--warning))" strokeOpacity={0.7} strokeWidth="1" strokeDasharray="4 4" />
+      <text x={730} y={60} textAnchor="middle" className="fill-ink-2 font-mono text-[9.5px] uppercase tracking-[0.12em]">mismatch → re-check, ≤ 2</text>
       {AGENT_NODES.map(([label, x, y], i) => {
         const edge = i === 0 || i === AGENT_NODES.length - 1;
         const w = edge ? 76 : 104;
         return (
           <g key={label} transform={`translate(${x - w / 2} ${y - 15})`}>
-            <rect width={w} height={30} fill={edge ? "#ededef" : "#0f0f12"} stroke={label === "Validator" ? "#22c55e" : "#34343c"} />
-            <text x={w / 2} y={19.5} textAnchor="middle" className={edge ? "fill-[#08080a] text-[11.5px] font-medium" : "fill-[#ededef] text-[11.5px]"}>{label}</text>
+            <rect width={w} height={30} fill={edge ? "rgb(var(--ink))" : "rgb(var(--panel))"} stroke={label === "Validator" ? "rgb(var(--good))" : "rgb(var(--line-2))"} />
+            <text x={w / 2} y={19.5} textAnchor="middle" className={edge ? "fill-canvas text-[11.5px] font-medium" : "fill-ink text-[11.5px]"}>{label}</text>
           </g>
         );
       })}
-      <text x={320} y={20} className="fill-[#71717a] font-mono text-[9.5px] uppercase tracking-[0.14em]">fleet questions</text>
-      <text x={340} y={238} className="fill-[#71717a] font-mono text-[9.5px] uppercase tracking-[0.14em]">ship questions</text>
+      <text x={380} y={20} className="fill-ink-3 font-mono text-[9.5px] uppercase tracking-[0.14em]">fleet tasks</text>
+      <text x={380} y={238} className="fill-ink-3 font-mono text-[9.5px] uppercase tracking-[0.14em]">ship tasks</text>
     </svg>
   );
 }
@@ -237,6 +240,7 @@ export default function Landing() {
             {[["#live", "Live"], ["#capabilities", "Capabilities"], ["#agents", "Agents"], ["#pipeline", "Pipeline"]].map(([h, l]) => <a key={h} href={h} className="pill pill-idle">{l}</a>)}
           </nav>
           <div className="ml-auto flex items-center gap-2">
+            <ThemeToggle />
             <a href="#signin" className="btn-ghost !py-1.5">Sign in</a>
             {user && <Link to="/" className="btn-primary !py-1.5">Command centre <ArrowUpRight size={14} /></Link>}
           </div>
@@ -258,7 +262,7 @@ export default function Landing() {
               <a href="#live" className="btn-ghost">See the live feed</a>
             </div>
             <div className="mt-12 grid max-w-lg grid-cols-3 border-t border-line pt-5">
-              {[["15", "AIS regions"], ["21", "cooperating agents"], ["8", "gated models"]].map(([n, l]) => (
+              {[["15", "AIS regions"], ["22", "cooperating agents"], ["8", "gated models"]].map(([n, l]) => (
                 <div key={l}><div className="num display text-[30px]">{n}</div><div className="label mt-1">{l}</div></div>
               ))}
             </div>
@@ -313,7 +317,7 @@ export default function Landing() {
               <h2 className="display text-[36px] leading-tight sm:text-[44px]">Ask anything about the sea.<br /><span className="text-ink-3">Agents answer, a validator checks.</span></h2>
             </div>
             <p className="max-w-sm text-[13.5px] leading-relaxed text-ink-3">
-              Ten investigation agents work together on each question, fed by eleven always-on data agents.
+              Eleven investigation agents work together on each question, fed by eleven always-on data agents that can also start a verified brief on their own when they spot something severe.
               Watch every agent and every signed message live in the Agents tab.
             </p>
           </div>
@@ -349,7 +353,7 @@ export default function Landing() {
                   </div>
                   {k < PIPELINE.length - 1 && (
                     <svg className="absolute -right-3 top-1/2 hidden h-2 w-3 -translate-y-1/2 md:block" viewBox="0 0 12 8" aria-hidden>
-                      <path d="M0 4 H12" stroke="#ededef" strokeWidth="1" className="flow-line" />
+                      <path d="M0 4 H12" stroke="rgb(var(--ink))" strokeWidth="1" className="flow-line" />
                     </svg>
                   )}
                 </div>

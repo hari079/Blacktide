@@ -90,6 +90,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/anomalies/{anomaly_id}/explain": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Plain-language explanation of a finding: evidence facts, explained by the local LLM */
+        get: operations["explain_anomaly_api_v1_anomalies__anomaly_id__explain_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/anomalies/{anomaly_id}/status": {
         parameters: {
             query?: never;
@@ -389,6 +406,23 @@ export interface paths {
         };
         /** Export a validated report as JSON or PDF */
         get: operations["export_api_v1_investigations__investigation_id__export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/investigations/{investigation_id}/map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where the evidence happened: tracks, findings, partners, port calls and the area searched */
+        get: operations["investigation_map_api_v1_investigations__investigation_id__map_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -826,6 +860,11 @@ export interface components {
             stats: components["schemas"]["AgentStats"];
             /** Timeout S */
             timeout_s: number | null;
+            /**
+             * Tool Specs
+             * @default []
+             */
+            tool_specs: components["schemas"]["ToolSpec"][];
             /** Tools */
             tools: string[];
         };
@@ -844,6 +883,11 @@ export interface components {
             /** Runs */
             runs: components["schemas"]["AgentRun"][];
             totals: components["schemas"]["AgentTotals"];
+            /**
+             * Triggers
+             * @default []
+             */
+            triggers: components["schemas"]["AgentTrigger"][];
         };
         /** AgentEvent */
         AgentEvent: {
@@ -889,8 +933,21 @@ export interface components {
             id: string;
             /** Mode */
             mode: string | null;
+            /**
+             * Origin
+             * @default analyst
+             */
+            origin: string;
+            /** Plan Source */
+            plan_source?: string | null;
+            progress?: components["schemas"]["RunProgress"] | null;
             /** Question */
             question: string | null;
+            /**
+             * Repairs
+             * @default 0
+             */
+            repairs: number;
             /** Status */
             status: string;
             /** Steps */
@@ -917,6 +974,11 @@ export interface components {
         };
         /** AgentTotals */
         AgentTotals: {
+            /**
+             * Auto Briefs 24H
+             * @default 0
+             */
+            auto_briefs_24h: number;
             /** Avg Pipeline S */
             avg_pipeline_s: number | null;
             /** By Status 24H */
@@ -933,6 +995,42 @@ export interface components {
             rejected_24h: number;
             /** Running */
             running: number;
+            /**
+             * Triggers 24H
+             * @default 0
+             */
+            triggers_24h: number;
+        };
+        /** AgentTrigger */
+        AgentTrigger: {
+            /** Anomaly Id */
+            anomaly_id: number | null;
+            /** Anomaly Type */
+            anomaly_type: string | null;
+            /** Created At */
+            created_at: string;
+            /** Id */
+            id: number;
+            /** Investigation Id */
+            investigation_id: string | null;
+            /** Investigation Status */
+            investigation_status: string | null;
+            /** Mmsi */
+            mmsi: number;
+            /** Reason */
+            reason: string | null;
+            /** Sender */
+            sender: string;
+            /** Sender Name */
+            sender_name: string;
+            /** Severity */
+            severity: string | null;
+            /** Status */
+            status: string;
+            /** Status Detail */
+            status_detail: string | null;
+            /** Vessel Name */
+            vessel_name: string | null;
         };
         /** AnalyticsRun */
         AnalyticsRun: {
@@ -1049,6 +1147,35 @@ export interface components {
             severity: "info" | "low" | "medium" | "high" | "critical";
             /** Type */
             type: string;
+        };
+        /** AnomalyExplanation */
+        AnomalyExplanation: {
+            /**
+             * Cited
+             * @default []
+             */
+            cited: string[];
+            /**
+             * Facts
+             * @description the evidence as plain numbered facts, built by code
+             */
+            facts: components["schemas"]["ExplainFact"][];
+            /** Model */
+            model?: string | null;
+            /** Ms */
+            ms?: number | null;
+            /** Reason */
+            reason: string;
+            /**
+             * Status
+             * @description grounded | withheld | unavailable
+             */
+            status: string;
+            /**
+             * Text
+             * @description the LLM explanation with [F1] citations; null unless grounded
+             */
+            text: string | null;
         };
         /** AnomalyStatusIn */
         AnomalyStatusIn: {
@@ -1260,6 +1387,11 @@ export interface components {
             role: string;
             /** State */
             state: string;
+            /**
+             * Triggers
+             * @default []
+             */
+            triggers: string[];
         };
         /** DataQuality */
         DataQuality: {
@@ -1385,6 +1517,11 @@ export interface components {
             data: components["schemas"]["AnalyticsStatus"];
             meta: components["schemas"]["services__api__v1__common__Meta"];
         };
+        /** Envelope[AnomalyExplanation] */
+        Envelope_AnomalyExplanation_: {
+            data: components["schemas"]["AnomalyExplanation"];
+            meta: components["schemas"]["services__api__v1__common__Meta"];
+        };
         /** Envelope[Anomaly] */
         Envelope_Anomaly_: {
             data: components["schemas"]["Anomaly"];
@@ -1403,6 +1540,11 @@ export interface components {
         /** Envelope[FleetSummary] */
         Envelope_FleetSummary_: {
             data: components["schemas"]["FleetSummary"];
+            meta: components["schemas"]["services__api__v1__common__Meta"];
+        };
+        /** Envelope[InvestigationMap] */
+        Envelope_InvestigationMap_: {
+            data: components["schemas"]["InvestigationMap"];
             meta: components["schemas"]["services__api__v1__common__Meta"];
         };
         /** Envelope[InvestigationOut] */
@@ -1543,6 +1685,13 @@ export interface components {
              * Format: date-time
              */
             t: string;
+        };
+        /** ExplainFact */
+        ExplainFact: {
+            /** Id */
+            id: string;
+            /** Text */
+            text: string;
         };
         /** Flag */
         Flag: {
@@ -1795,6 +1944,32 @@ export interface components {
              */
             window: "6h" | "24h" | "7d";
         };
+        /** InvestigationMap */
+        InvestigationMap: {
+            /** Areas */
+            areas: components["schemas"]["MapArea"][];
+            /** Events */
+            events: components["schemas"]["MapEvent"][];
+            /** Focus */
+            focus: string[];
+            /**
+             * Highlights
+             * @default []
+             */
+            highlights: components["schemas"]["MapHighlight"][];
+            /** Mode */
+            mode: string;
+            /** Nearby Checks */
+            nearby_checks: components["schemas"]["MapNearby"][];
+            /** Ports */
+            ports: components["schemas"]["MapPort"][];
+            /** Vessels */
+            vessels: components["schemas"]["MapVessel"][];
+            /** Window */
+            window: {
+                [key: string]: string;
+            };
+        };
         /** InvestigationOut */
         InvestigationOut: {
             /** Completed At */
@@ -1809,6 +1984,13 @@ export interface components {
             id: string;
             /** Mmsi */
             mmsi: number[] | null;
+            /**
+             * Origin
+             * @description 'trigger': started automatically by a data agent's signed trigger
+             * @default analyst
+             * @enum {string}
+             */
+            origin: "analyst" | "trigger";
             /** Question */
             question: string | null;
             /**
@@ -1827,6 +2009,8 @@ export interface components {
             trace: {
                 [key: string]: unknown;
             }[];
+            /** Trigger Id */
+            trigger_id?: number | null;
             /** Validation */
             validation: {
                 [key: string]: unknown;
@@ -1887,6 +2071,162 @@ export interface components {
              * Format: date-time
              */
             start: string;
+        };
+        /** MapArea */
+        MapArea: {
+            /**
+             * Boxes
+             * @description [[lat_min, lon_min], [lat_max, lon_max]] per box
+             */
+            boxes: number[][][];
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** MapEvent */
+        MapEvent: {
+            /** Center */
+            center?: number[] | null;
+            /**
+             * Claim
+             * @description the report claim that cites this finding
+             */
+            claim?: string | null;
+            /** Cpa Nm */
+            cpa_nm?: number | null;
+            /** Distance Nm */
+            distance_nm?: number | null;
+            /** Duration Min */
+            duration_min?: number | null;
+            /** Id */
+            id: number;
+            /** Implied Knots */
+            implied_knots?: number | null;
+            /** Lat */
+            lat: number;
+            /**
+             * Line
+             * @description [[lon, lat], [lon, lat]]: jump or closest-approach
+             */
+            line?: number[][] | null;
+            /** Lon */
+            lon: number;
+            /** Min Distance Nm */
+            min_distance_nm?: number | null;
+            /** Mmsi */
+            mmsi: number;
+            /** Name */
+            name?: string | null;
+            /** Other Mmsi */
+            other_mmsi?: number | null;
+            /** Severity */
+            severity: string;
+            /** Status */
+            status: string;
+            /** Summary */
+            summary?: string | null;
+            /** T */
+            t: string;
+            /** Tcpa Min */
+            tcpa_min?: number | null;
+            /** Type */
+            type: string;
+        };
+        /** MapFix */
+        MapFix: {
+            /** Cog */
+            cog?: number | null;
+            /** Lat */
+            lat: number;
+            /** Lon */
+            lon: number;
+            /** Sog */
+            sog?: number | null;
+            /** T */
+            t: string;
+        };
+        /** MapHighlight */
+        MapHighlight: {
+            /** Claim */
+            claim: string;
+            /** Cog */
+            cog?: number | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "speed" | "risk";
+            /** Label */
+            label: string;
+            /** Lat */
+            lat: number;
+            /** Lon */
+            lon: number;
+            /** Mmsi */
+            mmsi: number;
+            /** Name */
+            name?: string | null;
+            /** T */
+            t: string;
+        };
+        /** MapNearby */
+        MapNearby: {
+            /** Found */
+            found: number;
+            /** Lat */
+            lat: number;
+            /** Lon */
+            lon: number;
+            /** Mmsi */
+            mmsi: number[];
+            /** Radius Nm */
+            radius_nm: number;
+        };
+        /** MapPort */
+        MapPort: {
+            /** Arrival */
+            arrival: string;
+            /** Departure */
+            departure?: string | null;
+            /** Dwell Minutes */
+            dwell_minutes?: number | null;
+            /** Lat */
+            lat: number;
+            /** Lon */
+            lon: number;
+            /** Mmsi */
+            mmsi: number;
+            /** Name */
+            name: string;
+        };
+        /** MapTrack */
+        MapTrack: {
+            /** Coordinates */
+            coordinates: number[][];
+            /** Sog */
+            sog: (number | null)[];
+            /** Times */
+            times: string[];
+        };
+        /** MapVessel */
+        MapVessel: {
+            /**
+             * Events
+             * @default []
+             */
+            events: number[];
+            last?: components["schemas"]["MapFix"] | null;
+            /** Mmsi */
+            mmsi: number;
+            /** Name */
+            name?: string | null;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "subject" | "partner" | "nearby";
+            track?: components["schemas"]["MapTrack"] | null;
         };
         /** ModelCardOut */
         ModelCardOut: {
@@ -2289,6 +2629,70 @@ export interface components {
             /** Uncertainty Model */
             uncertainty_model?: string | null;
         };
+        /** ProgressStep */
+        ProgressStep: {
+            /** Action */
+            action: string;
+            /** Args */
+            args?: {
+                [key: string]: unknown;
+            } | null;
+            /** By */
+            by: string;
+            /** Evidence */
+            evidence?: number | null;
+            /** Ms */
+            ms?: number | null;
+            /** N */
+            n: number;
+            /**
+             * State
+             * @default done
+             */
+            state: string;
+            /** Thought */
+            thought?: string | null;
+        };
+        /** ProgressTask */
+        ProgressTask: {
+            /** Agent */
+            agent: string;
+            /**
+             * Depends On
+             * @default []
+             */
+            depends_on: string[];
+            /** Error */
+            error?: string | null;
+            /** Evidence */
+            evidence?: number | null;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Ms */
+            ms?: number | null;
+            /** Purpose */
+            purpose?: string | null;
+            /** Reasoner */
+            reasoner?: string | null;
+            /**
+             * Status
+             * @default pending
+             */
+            status: string;
+            /** @description the tool step running now, or the last one */
+            step?: components["schemas"]["ProgressStep"] | null;
+            /**
+             * Steps
+             * @default 0
+             */
+            steps: number;
+            /** Stop Reason */
+            stop_reason?: string | null;
+            /** Tool Calls */
+            tool_calls?: number | null;
+        };
         /** PublicInfo */
         PublicInfo: {
             /** License */
@@ -2389,6 +2793,41 @@ export interface components {
              * @enum {string}
              */
             status: "not_computed" | "computed";
+        };
+        /** RunProgress */
+        RunProgress: {
+            /** Claims */
+            claims?: number | null;
+            /** Counts */
+            counts?: {
+                [key: string]: number;
+            } | null;
+            /** Failed */
+            failed?: number | null;
+            /** Round */
+            round?: number | null;
+            /**
+             * Source
+             * @description who wrote the plan: llm | rules | trigger policy
+             */
+            source?: string | null;
+            /**
+             * Stage
+             * @description planning | gathering | drafting | explaining | validating | correcting | reporting | done | declined | blocked | failed
+             */
+            stage: string;
+            /**
+             * Tasks
+             * @default []
+             */
+            tasks: components["schemas"]["ProgressTask"][];
+            /** Updated */
+            updated?: string | null;
+            /**
+             * Waves
+             * @default []
+             */
+            waves: string[][];
         };
         /** RunStep */
         RunStep: {
@@ -2580,6 +3019,19 @@ export interface components {
              */
             token_type: "bearer";
         };
+        /** ToolSpec */
+        ToolSpec: {
+            /** Core */
+            core: boolean;
+            /** Cost */
+            cost: number;
+            /** Doc */
+            doc: string;
+            /** Name */
+            name: string;
+            /** Signature */
+            signature: string;
+        };
         /** TrackFeature */
         TrackFeature: {
             /** @description null when fewer than 2 points */
@@ -2596,6 +3048,11 @@ export interface components {
         TrackPoint: {
             /** Cog */
             cog: number | null;
+            /**
+             * Gap Before S
+             * @description longest silence between the real fixes on the segment that ends at this point (simplification may hide fixes); null for the first
+             */
+            gap_before_s?: number | null;
             /** Sog */
             sog: number | null;
             /** Suspect Jump */
@@ -3220,6 +3677,37 @@ export interface operations {
             };
         };
     };
+    explain_anomaly_api_v1_anomalies__anomaly_id__explain_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                anomaly_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_AnomalyExplanation_"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     set_anomaly_status_api_v1_anomalies__anomaly_id__status_post: {
         parameters: {
             query?: never;
@@ -3636,6 +4124,8 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: number;
+                /** @description only this origin */
+                origin?: ("analyst" | "trigger") | null;
             };
             header?: never;
             path?: never;
@@ -3793,6 +4283,37 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    investigation_map_api_v1_investigations__investigation_id__map_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                investigation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Envelope_InvestigationMap_"];
+                };
             };
             /** @description Validation Error */
             422: {

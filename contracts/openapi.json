@@ -187,6 +187,14 @@
             ],
             "title": "Timeout S"
           },
+          "tool_specs": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ToolSpec"
+            },
+            "title": "Tool Specs",
+            "type": "array"
+          },
           "tools": {
             "items": {
               "type": "string"
@@ -254,6 +262,14 @@
           },
           "totals": {
             "$ref": "#/components/schemas/AgentTotals"
+          },
+          "triggers": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AgentTrigger"
+            },
+            "title": "Triggers",
+            "type": "array"
           }
         },
         "required": [
@@ -411,6 +427,32 @@
             ],
             "title": "Mode"
           },
+          "origin": {
+            "default": "analyst",
+            "title": "Origin",
+            "type": "string"
+          },
+          "plan_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Source"
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunProgress"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "question": {
             "anyOf": [
               {
@@ -421,6 +463,11 @@
               }
             ],
             "title": "Question"
+          },
+          "repairs": {
+            "default": 0,
+            "title": "Repairs",
+            "type": "integer"
           },
           "status": {
             "title": "Status",
@@ -530,6 +577,11 @@
       },
       "AgentTotals": {
         "properties": {
+          "auto_briefs_24h": {
+            "default": 0,
+            "title": "Auto Briefs 24H",
+            "type": "integer"
+          },
           "avg_pipeline_s": {
             "anyOf": [
               {
@@ -567,6 +619,11 @@
           "running": {
             "title": "Running",
             "type": "integer"
+          },
+          "triggers_24h": {
+            "default": 0,
+            "title": "Triggers 24H",
+            "type": "integer"
           }
         },
         "required": [
@@ -579,6 +636,140 @@
           "running"
         ],
         "title": "AgentTotals",
+        "type": "object"
+      },
+      "AgentTrigger": {
+        "properties": {
+          "anomaly_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anomaly Id"
+          },
+          "anomaly_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anomaly Type"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "investigation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Investigation Id"
+          },
+          "investigation_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Investigation Status"
+          },
+          "mmsi": {
+            "title": "Mmsi",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "sender": {
+            "title": "Sender",
+            "type": "string"
+          },
+          "sender_name": {
+            "title": "Sender Name",
+            "type": "string"
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Severity"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "status_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Detail"
+          },
+          "vessel_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vessel Name"
+          }
+        },
+        "required": [
+          "id",
+          "created_at",
+          "sender",
+          "sender_name",
+          "mmsi",
+          "vessel_name",
+          "anomaly_id",
+          "anomaly_type",
+          "severity",
+          "reason",
+          "status",
+          "status_detail",
+          "investigation_id",
+          "investigation_status"
+        ],
+        "title": "AgentTrigger",
         "type": "object"
       },
       "AnalyticsRun": {
@@ -886,6 +1077,77 @@
           "detected_at"
         ],
         "title": "AnomalyBrief",
+        "type": "object"
+      },
+      "AnomalyExplanation": {
+        "properties": {
+          "cited": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Cited",
+            "type": "array"
+          },
+          "facts": {
+            "description": "the evidence as plain numbered facts, built by code",
+            "items": {
+              "$ref": "#/components/schemas/ExplainFact"
+            },
+            "title": "Facts",
+            "type": "array"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ms"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "status": {
+            "description": "grounded | withheld | unavailable",
+            "title": "Status",
+            "type": "string"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the LLM explanation with [F1] citations; null unless grounded",
+            "title": "Text"
+          }
+        },
+        "required": [
+          "facts",
+          "status",
+          "text",
+          "reason"
+        ],
+        "title": "AnomalyExplanation",
         "type": "object"
       },
       "AnomalyStatusIn": {
@@ -1547,6 +1809,14 @@
           "state": {
             "title": "State",
             "type": "string"
+          },
+          "triggers": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Triggers",
+            "type": "array"
           }
         },
         "required": [
@@ -1914,6 +2184,22 @@
         "title": "Envelope[AnalyticsStatus]",
         "type": "object"
       },
+      "Envelope_AnomalyExplanation_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/AnomalyExplanation"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/services__api__v1__common__Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "title": "Envelope[AnomalyExplanation]",
+        "type": "object"
+      },
       "Envelope_Anomaly_": {
         "properties": {
           "data": {
@@ -1976,6 +2262,22 @@
           "meta"
         ],
         "title": "Envelope[FleetSummary]",
+        "type": "object"
+      },
+      "Envelope_InvestigationMap_": {
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/InvestigationMap"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/services__api__v1__common__Meta"
+          }
+        },
+        "required": [
+          "data",
+          "meta"
+        ],
+        "title": "Envelope[InvestigationMap]",
         "type": "object"
       },
       "Envelope_InvestigationOut_": {
@@ -2429,6 +2731,24 @@
           "lon"
         ],
         "title": "Evidence",
+        "type": "object"
+      },
+      "ExplainFact": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "text"
+        ],
+        "title": "ExplainFact",
         "type": "object"
       },
       "Flag": {
@@ -3073,6 +3393,83 @@
         "title": "InvestigationIn",
         "type": "object"
       },
+      "InvestigationMap": {
+        "properties": {
+          "areas": {
+            "items": {
+              "$ref": "#/components/schemas/MapArea"
+            },
+            "title": "Areas",
+            "type": "array"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/MapEvent"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "focus": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Focus",
+            "type": "array"
+          },
+          "highlights": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/MapHighlight"
+            },
+            "title": "Highlights",
+            "type": "array"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "nearby_checks": {
+            "items": {
+              "$ref": "#/components/schemas/MapNearby"
+            },
+            "title": "Nearby Checks",
+            "type": "array"
+          },
+          "ports": {
+            "items": {
+              "$ref": "#/components/schemas/MapPort"
+            },
+            "title": "Ports",
+            "type": "array"
+          },
+          "vessels": {
+            "items": {
+              "$ref": "#/components/schemas/MapVessel"
+            },
+            "title": "Vessels",
+            "type": "array"
+          },
+          "window": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Window",
+            "type": "object"
+          }
+        },
+        "required": [
+          "mode",
+          "window",
+          "focus",
+          "vessels",
+          "events",
+          "nearby_checks",
+          "ports",
+          "areas"
+        ],
+        "title": "InvestigationMap",
+        "type": "object"
+      },
       "InvestigationOut": {
         "properties": {
           "completed_at": {
@@ -3123,6 +3520,16 @@
             ],
             "title": "Mmsi"
           },
+          "origin": {
+            "default": "analyst",
+            "description": "'trigger': started automatically by a data agent's signed trigger",
+            "enum": [
+              "analyst",
+              "trigger"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
           "question": {
             "anyOf": [
               {
@@ -3165,6 +3572,17 @@
             },
             "title": "Trace",
             "type": "array"
+          },
+          "trigger_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger Id"
           },
           "validation": {
             "anyOf": [
@@ -3355,6 +3773,539 @@
           "evidence"
         ],
         "title": "LoiterEvent",
+        "type": "object"
+      },
+      "MapArea": {
+        "properties": {
+          "boxes": {
+            "description": "[[lat_min, lon_min], [lat_max, lon_max]] per box",
+            "items": {
+              "items": {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              "type": "array"
+            },
+            "title": "Boxes",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "boxes"
+        ],
+        "title": "MapArea",
+        "type": "object"
+      },
+      "MapEvent": {
+        "properties": {
+          "center": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Center"
+          },
+          "claim": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the report claim that cites this finding",
+            "title": "Claim"
+          },
+          "cpa_nm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpa Nm"
+          },
+          "distance_nm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance Nm"
+          },
+          "duration_min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Min"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "implied_knots": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Implied Knots"
+          },
+          "lat": {
+            "title": "Lat",
+            "type": "number"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "items": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "[[lon, lat], [lon, lat]]: jump or closest-approach",
+            "title": "Line"
+          },
+          "lon": {
+            "title": "Lon",
+            "type": "number"
+          },
+          "min_distance_nm": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Distance Nm"
+          },
+          "mmsi": {
+            "title": "Mmsi",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "other_mmsi": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Other Mmsi"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "t": {
+            "title": "T",
+            "type": "string"
+          },
+          "tcpa_min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tcpa Min"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "mmsi",
+          "type",
+          "severity",
+          "status",
+          "t",
+          "lat",
+          "lon"
+        ],
+        "title": "MapEvent",
+        "type": "object"
+      },
+      "MapFix": {
+        "properties": {
+          "cog": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cog"
+          },
+          "lat": {
+            "title": "Lat",
+            "type": "number"
+          },
+          "lon": {
+            "title": "Lon",
+            "type": "number"
+          },
+          "sog": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sog"
+          },
+          "t": {
+            "title": "T",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lat",
+          "lon",
+          "t"
+        ],
+        "title": "MapFix",
+        "type": "object"
+      },
+      "MapHighlight": {
+        "properties": {
+          "claim": {
+            "title": "Claim",
+            "type": "string"
+          },
+          "cog": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cog"
+          },
+          "kind": {
+            "enum": [
+              "speed",
+              "risk"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "lat": {
+            "title": "Lat",
+            "type": "number"
+          },
+          "lon": {
+            "title": "Lon",
+            "type": "number"
+          },
+          "mmsi": {
+            "title": "Mmsi",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "t": {
+            "title": "T",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mmsi",
+          "kind",
+          "label",
+          "claim",
+          "lat",
+          "lon",
+          "t"
+        ],
+        "title": "MapHighlight",
+        "type": "object"
+      },
+      "MapNearby": {
+        "properties": {
+          "found": {
+            "title": "Found",
+            "type": "integer"
+          },
+          "lat": {
+            "title": "Lat",
+            "type": "number"
+          },
+          "lon": {
+            "title": "Lon",
+            "type": "number"
+          },
+          "mmsi": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Mmsi",
+            "type": "array"
+          },
+          "radius_nm": {
+            "title": "Radius Nm",
+            "type": "number"
+          }
+        },
+        "required": [
+          "lat",
+          "lon",
+          "radius_nm",
+          "found",
+          "mmsi"
+        ],
+        "title": "MapNearby",
+        "type": "object"
+      },
+      "MapPort": {
+        "properties": {
+          "arrival": {
+            "title": "Arrival",
+            "type": "string"
+          },
+          "departure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departure"
+          },
+          "dwell_minutes": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dwell Minutes"
+          },
+          "lat": {
+            "title": "Lat",
+            "type": "number"
+          },
+          "lon": {
+            "title": "Lon",
+            "type": "number"
+          },
+          "mmsi": {
+            "title": "Mmsi",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "lat",
+          "lon",
+          "mmsi",
+          "arrival"
+        ],
+        "title": "MapPort",
+        "type": "object"
+      },
+      "MapTrack": {
+        "properties": {
+          "coordinates": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Coordinates",
+            "type": "array"
+          },
+          "sog": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": "Sog",
+            "type": "array"
+          },
+          "times": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Times",
+            "type": "array"
+          }
+        },
+        "required": [
+          "coordinates",
+          "times",
+          "sog"
+        ],
+        "title": "MapTrack",
+        "type": "object"
+      },
+      "MapVessel": {
+        "properties": {
+          "events": {
+            "default": [],
+            "items": {
+              "type": "integer"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "last": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MapFix"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mmsi": {
+            "title": "Mmsi",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "role": {
+            "enum": [
+              "subject",
+              "partner",
+              "nearby"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "track": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MapTrack"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "mmsi",
+          "role"
+        ],
+        "title": "MapVessel",
         "type": "object"
       },
       "ModelCardOut": {
@@ -4570,6 +5521,208 @@
         "title": "Prediction",
         "type": "object"
       },
+      "ProgressStep": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "args": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Args"
+          },
+          "by": {
+            "title": "By",
+            "type": "string"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence"
+          },
+          "ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ms"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          },
+          "state": {
+            "default": "done",
+            "title": "State",
+            "type": "string"
+          },
+          "thought": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thought"
+          }
+        },
+        "required": [
+          "n",
+          "by",
+          "action"
+        ],
+        "title": "ProgressStep",
+        "type": "object"
+      },
+      "ProgressTask": {
+        "properties": {
+          "agent": {
+            "title": "Agent",
+            "type": "string"
+          },
+          "depends_on": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Depends On",
+            "type": "array"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "evidence": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ms"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purpose"
+          },
+          "reasoner": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoner"
+          },
+          "status": {
+            "default": "pending",
+            "title": "Status",
+            "type": "string"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProgressStep"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the tool step running now, or the last one"
+          },
+          "steps": {
+            "default": 0,
+            "title": "Steps",
+            "type": "integer"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Reason"
+          },
+          "tool_calls": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Calls"
+          }
+        },
+        "required": [
+          "id",
+          "agent",
+          "label"
+        ],
+        "title": "ProgressTask",
+        "type": "object"
+      },
       "PublicInfo": {
         "properties": {
           "license": {
@@ -4913,6 +6066,109 @@
           "note"
         ],
         "title": "RiskSummary",
+        "type": "object"
+      },
+      "RunProgress": {
+        "properties": {
+          "claims": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claims"
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Counts"
+          },
+          "failed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed"
+          },
+          "round": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Round"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "who wrote the plan: llm | rules | trigger policy",
+            "title": "Source"
+          },
+          "stage": {
+            "description": "planning | gathering | drafting | explaining | validating | correcting | reporting | done | declined | blocked | failed",
+            "title": "Stage",
+            "type": "string"
+          },
+          "tasks": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ProgressTask"
+            },
+            "title": "Tasks",
+            "type": "array"
+          },
+          "updated": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated"
+          },
+          "waves": {
+            "default": [],
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Waves",
+            "type": "array"
+          }
+        },
+        "required": [
+          "stage"
+        ],
+        "title": "RunProgress",
         "type": "object"
       },
       "RunStep": {
@@ -5496,6 +6752,39 @@
         "title": "TokenResponse",
         "type": "object"
       },
+      "ToolSpec": {
+        "properties": {
+          "core": {
+            "title": "Core",
+            "type": "boolean"
+          },
+          "cost": {
+            "title": "Cost",
+            "type": "integer"
+          },
+          "doc": {
+            "title": "Doc",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "signature": {
+            "title": "Signature",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "doc",
+          "signature",
+          "cost",
+          "core"
+        ],
+        "title": "ToolSpec",
+        "type": "object"
+      },
       "TrackFeature": {
         "properties": {
           "geometry": {
@@ -5538,6 +6827,18 @@
               }
             ],
             "title": "Cog"
+          },
+          "gap_before_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "longest silence between the real fixes on the segment that ends at this point (simplification may hide fixes); null for the first",
+            "title": "Gap Before S"
           },
           "sog": {
             "anyOf": [
@@ -7210,6 +8511,48 @@
         ]
       }
     },
+    "/api/v1/anomalies/{anomaly_id}/explain": {
+      "get": {
+        "operationId": "explain_anomaly_api_v1_anomalies__anomaly_id__explain_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "anomaly_id",
+            "required": true,
+            "schema": {
+              "title": "Anomaly Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_AnomalyExplanation_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Plain-language explanation of a finding: evidence facts, explained by the local LLM",
+        "tags": [
+          "anomalies & search"
+        ]
+      }
+    },
     "/api/v1/anomalies/{anomaly_id}/status": {
       "post": {
         "operationId": "set_anomaly_status_api_v1_anomalies__anomaly_id__status_post",
@@ -7815,6 +9158,28 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "description": "only this origin",
+            "in": "query",
+            "name": "origin",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "analyst",
+                    "trigger"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "only this origin",
+              "title": "Origin"
+            }
           }
         ],
         "responses": {
@@ -8050,6 +9415,49 @@
           }
         },
         "summary": "Export a validated report as JSON or PDF",
+        "tags": [
+          "investigations"
+        ]
+      }
+    },
+    "/api/v1/investigations/{investigation_id}/map": {
+      "get": {
+        "operationId": "investigation_map_api_v1_investigations__investigation_id__map_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "investigation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Investigation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Envelope_InvestigationMap_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Where the evidence happened: tracks, findings, partners, port calls and the area searched",
         "tags": [
           "investigations"
         ]

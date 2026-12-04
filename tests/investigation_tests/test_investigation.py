@@ -156,7 +156,15 @@ async def test_investigation_validated_and_tamper_blocked(seeded: None, monkeypa
     assert jump["id"] in rep["answer"]["claim_ids"]  # 'spoof' focus pulls the jump into the answer
     assert any(c["text"].startswith("90 position reports") for c in rep["claims"])
     assert any(c["text"].startswith("1 of these reports were flagged") for c in rep["claims"])
-    assert len([t for t in r["trace"] if t.get("kind") == "result"]) == 7 and not any("rejected" in t for t in r["trace"])
+    # plan_dag, three specialists, draft, explain, validate, render
+    assert len([t for t in r["trace"] if t.get("kind") == "result"]) == 8 and not any("rejected" in t for t in r["trace"])
+    assert rep["mode"] == "vessel" and rep["plan"]["source"] == "rules"
+    assert {t["agent"] for t in rep["plan"]["tasks"]} == {"data_quality", "analytics", "route_intelligence"}
+    assert all(c["evidence"]["sql_query_id"] == c["verify"]["type"] for c in rep["claims"])
+    assert not rep["repairs"] and not rep["rejected_evidence"]
+    route = next(x for x in rep["agent_runs"] if x["agent"] == "route_intelligence")
+    # 'spoof' question, straight track, no stop at sea: route intelligence stops after inspecting the track
+    assert [s["action"] for s in route["steps"]] == ["inspect_trajectory", "finish"]
 
     # The validator never trusts claim values: tamper with three claims and it blocks release.
     claims = [Claim.from_dict(c) for c in rep["claims"]]
@@ -213,7 +221,7 @@ async def test_fleet_question_is_planned_answered_and_verified(seeded: None, mon
                                  "1 impossible position jump was recorded, involving 1 ship.")
     assert all(e["validation"] == "verified" for e in rep["evidence_table"])
     names = [t.get("agent") for t in r["trace"] if t.get("agent")]
-    assert names[:2] == ["planner", "fleet"] and not any("rejected" in t for t in r["trace"])
+    assert names[:3] == ["planner", "planner", "fleet"] and not any("rejected" in t for t in r["trace"])
 
     # Region and time come from the question.
     r = await run_investigation(DSN, str(uuid.uuid4()), "How busy was the English Channel in the last hour?", None, "24h")
@@ -263,7 +271,8 @@ async def api(seeded: None, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[ht
 
     assert DSN
     for k, v in {"DATABASE_URL": DSN, "AUTH_MODE": "enabled", "JWT_SECRET": "i" * 40, "API_TOKEN": SERVICE,
-                 "ENVIRONMENT": "test", "REALTIME_FEED": "false", "AGENT_SIGNING_SECRET": SECRET}.items():
+                 "ENVIRONMENT": "test", "REALTIME_FEED": "false", "AGENT_SIGNING_SECRET": SECRET,
+                 "AGENT_TRIGGERS": "false"}.items():
         monkeypatch.setenv(k, v)
     get_api_settings.cache_clear()
     sql("INSERT INTO api_users (username, password_hash, role) VALUES ('vee', %s, 'viewer') ON CONFLICT DO NOTHING",
@@ -292,6 +301,11 @@ async def test_api_create_get_export(api: httpx.AsyncClient) -> None:
     js = await api.get(f"/api/v1/investigations/{inv}/export", headers=h)
     assert js.json()["report"]["title"].startswith("Investigation: NORTHERN TEST")
     assert sql("SELECT count(*) FROM audit_log WHERE entity_id = %s AND action LIKE 'agent.%%'", inv)[0][0] >= 14
+    m = (await api.get(f"/api/v1/investigations/{inv}/map", headers=h)).json()["data"]
+    subject = m["vessels"][0]
+    assert m["mode"] == "vessel" and subject["mmsi"] == V and subject["role"] == "subject"
+    assert len(subject["track"]["coordinates"]) >= 2
+    assert len(subject["track"]["times"]) == len(subject["track"]["coordinates"]) and subject["last"]
 
     blocked = str(uuid.uuid4())
     sql("""INSERT INTO investigations (id, created_by, window_name, status, report, validation)
@@ -300,6 +314,7 @@ async def test_api_create_get_export(api: httpx.AsyncClient) -> None:
     b = (await api.get(f"/api/v1/investigations/{blocked}", headers=h)).json()
     assert b["data"]["report"] is None and b["data"]["validation"]["blocking"] and "withheld" in b["meta"]["notes"][0]
     assert (await api.get(f"/api/v1/investigations/{blocked}/export", headers=h)).status_code == 409
+    assert (await api.get(f"/api/v1/investigations/{blocked}/map", headers=h)).status_code == 409
 
     tok = (await api.post("/api/v1/auth/token", json={"username": "vee", "password": "viewer-password-9"})).json()
     vh = {"Authorization": f"Bearer {tok['access_token']}"}
@@ -330,7 +345,13 @@ async def test_api_unanswered_and_agent_activity(api: httpx.AsyncClient) -> None
     assert a["events"] and a["events"][0]["id"] > a["events"][-1]["id"]  # newest first
     fastest = next(r for r in a["runs"] if r["id"] == ok["id"])
     assert fastest["status"] == "validated" and fastest["mode"] == "fleet" and fastest["working"] == []
-    assert [s["agent"] for s in fastest["steps"]][:2] == ["planner", "fleet"] and all(s["done"] for s in fastest["steps"])
+    assert [s["agent"] for s in fastest["steps"]][:3] == ["planner", "planner", "fleet"]
+    assert all(s["done"] for s in fastest["steps"]) and fastest["plan_source"] == "rules"
+    assert next(x for x in a["agents"] if x["id"] == "route_intelligence")["tool_specs"]
+    prog = fastest["progress"]  # the live DAG, as the orchestrator left it
+    assert prog["stage"] == "done" and prog["source"] == "rules" and prog["waves"] == [["T1"]]
+    assert [(t["agent"], t["status"]) for t in prog["tasks"]] == [("fleet", "done")]
+    assert prog["tasks"][0]["steps"] >= 1 and prog["tasks"][0]["step"]["state"] == "done"
     planner = next(x for x in a["agents"] if x["id"] == "planner")
     assert planner["stats"]["runs_24h"] >= 3 and planner["state"] == "idle"
     assert a["totals"]["by_status_24h"].get("unanswered", 0) >= 2

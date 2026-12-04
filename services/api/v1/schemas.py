@@ -157,6 +157,8 @@ class TrackPoint(BaseModel):
     sog: float | None
     cog: float | None
     suspect_jump: bool
+    gap_before_s: float | None = Field(None, description="longest silence between the real fixes on the segment "
+                                       "that ends at this point (simplification may hide fixes); null for the first")
 
 
 class LineString(BaseModel):

@@ -131,6 +131,9 @@ services:
     command: python -m analytics.worker --jobs baselines,vessels,dark,pairs,rendezvous,fleet,zones
     environment:
       <<: *env
+      # Signs the trigger events this worker publishes when it records a severe finding.
+      SHIP_JWT_SECRET: ${SHIP_JWT_SECRET:?Set SHIP_JWT_SECRET in .env}
+      AGENT_SIGNING_SECRET: ${AGENT_SIGNING_SECRET:-}
     volumes:
       - ./artifacts:/app/artifacts:ro
       - ./data/reference:/app/data/reference:ro
@@ -144,6 +147,9 @@ services:
     command: python -m analytics.worker --jobs ml
     environment:
       <<: *env
+      # Signs the trigger events this worker publishes when it records a severe finding.
+      SHIP_JWT_SECRET: ${SHIP_JWT_SECRET:?Set SHIP_JWT_SECRET in .env}
+      AGENT_SIGNING_SECRET: ${AGENT_SIGNING_SECRET:-}
     volumes:
       - ./artifacts:/app/artifacts:ro
       - ./data/reference:/app/data/reference:ro
@@ -166,6 +172,9 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
       AGENT_SIGNING_SECRET: ${AGENT_SIGNING_SECRET:-}
       INVESTIGATION_LLM: ${INVESTIGATION_LLM:-off}
+      AGENT_PLANNER: ${AGENT_PLANNER:-llm}      # llm | rules: who writes the task DAG
+      AGENT_REASONER: ${AGENT_REASONER:-llm}    # llm | rules: who picks each specialist's next tool
+      AGENT_TRIGGERS: ${AGENT_TRIGGERS:-true}   # run automatic briefs from signed data-agent triggers
       PHOTOS_DIR: /app/data/photos
       PHOTO_CACHE_DIR: /app/data/photo_cache
     volumes:

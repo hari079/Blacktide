@@ -1,33 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import clsx from "clsx";
-import { Activity, ArrowRight, Bot, Cpu, Database, FileSearch, Fingerprint, Play, Radio, ShieldCheck, Workflow, Zap } from "lucide-react";
+import { Activity, ArrowRight, Bot, Cpu, Database, FileSearch, Fingerprint, GitBranch, Play, Radio, RotateCcw, ShieldCheck, Zap } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, fmt, type Envelope, type S } from "../api";
+import { AgentFlow } from "../components/AgentFlow";
+import { StepFeed } from "../components/LiveDag";
 import { BarSpark, Card, CardHeader, CountUp, Empty, ErrorBox, Spinner, StatusPill } from "../ui";
 
 type Activity = S["AgentActivity"];
 type AgentT = S["Agent"];
 type EventT = S["AgentEvent"];
 type RunT = S["AgentRun"];
+type TriggerT = S["AgentTrigger"];
 
-// Pipeline picture: x by stage, y by lane. The orchestrator is a hub: every message goes through it.
-const W = 1000, H = 380, NW = 132, NH = 50;
-const POS: Record<string, [number, number]> = {
-  orchestrator: [80, 190], planner: [235, 70], fleet: [395, 70],
-  data_quality: [395, 170], analytics: [395, 245], route_intelligence: [395, 320],
-  investigation: [560, 190], explainability: [700, 190], validator: [840, 190], reporting: [930, 300],
-};
-// Logical flow of work (each hop is still a signed request/reply through the orchestrator).
-const FLOW: [string, string][] = [
-  ["orchestrator", "planner"], ["planner", "fleet"], ["fleet", "investigation"],
-  ["orchestrator", "data_quality"], ["orchestrator", "analytics"], ["orchestrator", "route_intelligence"],
-  ["data_quality", "investigation"], ["analytics", "investigation"], ["route_intelligence", "investigation"],
-  ["investigation", "explainability"], ["explainability", "validator"], ["validator", "reporting"],
-];
 const SAMPLES = ["Which ships are the fastest right now?", "How busy is the North Sea?",
   "What are the riskiest tankers in the Mediterranean?", "Any ship-to-ship transfers this week?"];
-const HOT_MS = 6000;
 
 function useActivity() {
   return useQuery({
@@ -36,89 +24,27 @@ function useActivity() {
   });
 }
 
-/** Agents that sent or received a message in the last few seconds, by the server's clock. */
-function recentAgents(events: EventT[], now: string): Map<string, number> {
-  const t = new Date(now).getTime();
-  const hot = new Map<string, number>();
-  for (const e of events) {
-    const age = t - new Date(e.ts).getTime();
-    if (age > HOT_MS) break;
-    for (const a of [e.sender, e.recipient]) if (!hot.has(a)) hot.set(a, age);
-  }
-  return hot;
-}
-
-function Pipeline({ agents, events, now, selected, onSelect }: {
-  agents: AgentT[]; events: EventT[]; now: string; selected: string; onSelect: (id: string) => void;
-}) {
-  const hot = recentAgents(events, now);
-  const byId = Object.fromEntries(agents.map((a) => [a.id, a]));
-  const active = (id: string) => byId[id]?.state === "working" || (hot.get(id) ?? Infinity) < 2500;
-  return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label="Agent pipeline">
-      <defs>
-        <marker id="arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-          <path d="M0 0L8 4L0 8z" fill="#52525b" />
-        </marker>
-        <marker id="arr-hot" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
-          <path d="M0 0L8 4L0 8z" fill="#ededef" />
-        </marker>
-      </defs>
-      {/* lanes */}
-      <rect x={160} y={36} width={320} height={68} fill="rgba(255,255,255,0.02)" stroke="#26262c" strokeDasharray="3 5" />
-      <text x={168} y={30} className="fill-[#71717a] font-mono text-[10px] uppercase tracking-[0.14em]">Fleet questions</text>
-      <rect x={322} y={136} width={158} height={222} fill="rgba(255,255,255,0.02)" stroke="#26262c" strokeDasharray="3 5" />
-      <text x={330} y={130} className="fill-[#71717a] font-mono text-[10px] uppercase tracking-[0.14em]">Ship questions</text>
-      <text x={500} y={30} className="fill-[#71717a] font-mono text-[10px] uppercase tracking-[0.14em]">Shared: draft · explain · verify · report</text>
-      {FLOW.map(([a, b]) => {
-        const [x1, y1] = POS[a], [x2, y2] = POS[b];
-        const on = active(b) && (active(a) || a === "orchestrator");
-        const sx = x1 + NW / 2, ex = x2 - NW / 2 - 4;
-        const path = b === "reporting" ? `M${x1} ${y1 + NH / 2} C ${x1} ${y2}, ${x1} ${y2}, ${ex} ${y2}`
-          : `M${sx} ${y1} C ${(sx + ex) / 2} ${y1}, ${(sx + ex) / 2} ${y2}, ${ex} ${y2}`;
-        return (
-          <g key={`${a}-${b}`}>
-            <path d={path} fill="none" stroke={on ? "#ededef" : "#34343c"} strokeWidth={on ? 1.6 : 1}
-              markerEnd={`url(#${on ? "arr-hot" : "arr"})`} className={on ? "flow-line" : undefined} />
-          </g>
-        );
-      })}
-      {agents.map((a) => {
-        const p = POS[a.id];
-        if (!p) return null;
-        const working = a.state === "working";
-        const isHot = (hot.get(a.id) ?? Infinity) < HOT_MS;
-        const sel = selected === a.id;
-        return (
-          <g key={a.id} transform={`translate(${p[0] - NW / 2} ${p[1] - NH / 2})`} onClick={() => onSelect(a.id)}
-            className="cursor-pointer" role="button" aria-label={`${a.name}: ${a.state}`}>
-            {working && <rect x={-5} y={-5} width={NW + 10} height={NH + 10} fill="none" stroke="#ededef" strokeOpacity={0.5} className="animate-pulse" />}
-            <rect width={NW} height={NH} fill={working ? "#1b1b20" : "#0f0f12"}
-              stroke={sel ? "#ededef" : working || isHot ? "#a1a1aa" : "#34343c"} strokeWidth={sel ? 1.6 : 1} />
-            <circle cx={12} cy={15} r={3.5} fill={working ? "#22c55e" : isHot ? "#a1a1aa" : "#3f3f46"}>
-              {working && <animate attributeName="opacity" values="1;0.3;1" dur="1s" repeatCount="indefinite" />}
-            </circle>
-            <text x={22} y={19} className="fill-[#ededef] text-[12.5px] font-medium">{a.name}</text>
-            <text x={12} y={38} className="fill-[#71717a] font-mono text-[9.5px] uppercase tracking-wider">
-              {working ? "working…" : a.stats.avg_ms != null ? `avg ${fmt.num(a.stats.avg_ms, 0)} ms` : "idle"}
-            </text>
-          </g>
-        );
-      })}
-    </svg>
-  );
-}
-
 const STATUS_TONE: Record<string, "good" | "warning" | "critical" | "muted"> = {
   validated: "good", running: "muted", unanswered: "warning", blocked: "critical", failed: "critical",
 };
 
-function RunCard({ r }: { r: RunT }) {
+const STAGE_LABEL: Record<string, string> = {
+  planning: "Planning the checks", gathering: "Specialists gathering evidence", drafting: "Drafting claims",
+  explaining: "Explaining warnings", validating: "Validator re-running queries", correcting: "Correcting failed claims",
+  reporting: "Writing the report", done: "Verified and released", declined: "Declined: not answerable from AIS",
+  blocked: "Withheld by the validator", failed: "Failed",
+};
+
+function RunCard({ r, active, onSelect }: { r: RunT; active: boolean; onSelect: () => void }) {
   const done = r.steps.filter((s) => s.done).length;
   return (
-    <Link to={`/investigations/${r.id}`} className="block border border-line bg-panel-2 p-3 transition-colors hover:border-line-2">
+    <div role="button" tabIndex={0} onClick={onSelect} onKeyDown={(e) => { if (e.key === "Enter") onSelect(); }}
+      className={clsx("block cursor-pointer border bg-panel-2 p-3 transition-colors hover:border-line-2", active ? "border-ink/70" : "border-line")}>
       <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 text-[13px] leading-snug text-ink">{r.question ?? "Ship investigation"}</div>
+        <div className="min-w-0 text-[13px] leading-snug text-ink">
+          {r.origin === "trigger" && <Zap size={12} className="mr-1 inline text-brand-500" aria-label="Automatic brief" />}
+          {r.question ?? "Ship investigation"}
+        </div>
         <StatusPill tone={STATUS_TONE[r.status] ?? "muted"} pulse={r.status === "running"}>{r.status}</StatusPill>
       </div>
       <div className="mt-2 flex gap-[3px]" aria-label={`${done} of ${r.steps.length} steps done`}>
@@ -129,14 +55,19 @@ function RunCard({ r }: { r: RunT }) {
         {r.steps.length === 0 && <span className="h-1.5 flex-1 bg-line" />}
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10.5px] uppercase tracking-wider text-ink-3">
-        <span>{r.mode ?? "—"}</span>
+        <span>{r.origin === "trigger" ? "auto brief" : r.mode ?? "—"}</span>
+        {r.plan_source && <span title="Who wrote the task plan">plan: {r.plan_source}</span>}
         <span>{r.steps.length} hops</span>
+        {r.repairs > 0 && <span className="text-warning">{r.repairs} fix round{r.repairs === 1 ? "" : "s"}</span>}
         {r.duration_s != null && <span>{fmt.num(r.duration_s, 1)} s</span>}
         {r.verified != null && <span className="text-good">{r.verified} verified</span>}
         <span>{fmt.ago(r.created_at)}</span>
       </div>
-      {r.working.length > 0 && <div className="mt-1.5 text-[11.5px] text-good">Working: {r.working.join(", ")}</div>}
-    </Link>
+      <div className="mt-1.5 flex items-center justify-between gap-2 text-[11.5px]">
+        <span className={r.status === "running" ? "text-good" : "text-ink-3"}>{STAGE_LABEL[r.progress?.stage ?? ""] ?? (r.working.length ? `Working: ${r.working.join(", ")}` : "")}</span>
+        <Link to={`/investigations/${r.id}`} onClick={(e) => e.stopPropagation()} className="shrink-0 text-ink-3 underline hover:text-ink">report</Link>
+      </div>
+    </div>
   );
 }
 
@@ -168,6 +99,22 @@ function AgentDetail({ a, links }: { a: AgentT; links: S["AgentLink"][] }) {
         <dt className="label pt-0.5">Talks to</dt><dd className="text-ink-2">{a.id === "orchestrator" ? `${talks.length} agents, by signed request and reply` : "the orchestrator only (signed replies)"}</dd>
         <dt className="label pt-0.5">Last active</dt><dd className="text-ink-2">{fmt.ago(a.last_active)}</dd>
       </dl>
+      {a.tool_specs.length > 0 && (
+        <div className="mt-4">
+          <div className="label mb-1.5">Typed tools · picked one at a time, inside the quota</div>
+          <ul className="space-y-1">
+            {a.tool_specs.map((t) => (
+              <li key={t.name} className="border border-line bg-panel-2 px-2.5 py-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <code className="truncate font-mono text-[11.5px] text-ink">{t.signature}</code>
+                  <span className="shrink-0 font-mono text-[10px] uppercase tracking-wider text-ink-3">{t.core ? "always first · " : ""}cost {t.cost}</span>
+                </div>
+                <div className="mt-0.5 text-[11.5px] leading-snug text-ink-3">{t.doc}</div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }
@@ -222,6 +169,11 @@ function DataGroup({ k, items }: { k: keyof typeof KIND_ICON; items: S["DataAgen
               </StatusPill>
             </div>
             <p className="mt-1 text-[11.5px] leading-snug text-ink-3">{d.role}</p>
+            {d.triggers.length > 0 && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[10.5px] text-brand-500" title="Severe findings of these types send a signed trigger to the orchestrator, which runs an automatic brief">
+                <Zap size={11} />can trigger: {d.triggers.map((t) => fmt.label(t)).join(", ")}
+              </div>
+            )}
             <div className={clsx("mt-2 line-clamp-2 break-words font-mono text-[10.5px] uppercase tracking-wider", d.state === "error" ? "text-critical" : "text-ink-3")}
               title={d.detail ?? undefined}>
               {fmt.ago(d.last_active)}{d.detail ? ` · ${d.detail}` : ""}
@@ -240,11 +192,44 @@ function DataGroup({ k, items }: { k: keyof typeof KIND_ICON; items: S["DataAgen
 }
 
 const HOW = [
-  { icon: Workflow, title: "Route", text: "The orchestrator reads the question and sends it down the fleet lane or the ship lane." },
-  { icon: Database, title: "Gather", text: "Specialist agents query the database with read-only tools, inside tool-call quotas and timeouts." },
-  { icon: ShieldCheck, title: "Verify", text: "The validator re-checks every claim with its own queries. One mismatch blocks the whole report." },
-  { icon: FileSearch, title: "Report", text: "Reporting writes the plain-language answer. Questions no tool can check are declined, not guessed." },
+  { icon: GitBranch, title: "Plan", text: "The planner turns the question into a task graph from the agents' contracts. The local model writes it, a schema checks it before anything is sent, and rules fill any gap." },
+  { icon: Database, title: "Gather", text: "Each specialist runs a short tool loop: pick a typed tool, read the result, decide the next step. It stops early when nothing is left to check, or at its quota." },
+  { icon: RotateCcw, title: "Verify and correct", text: "The validator re-runs each evidence item's registered query. A mismatch goes back with the exact discrepancy; the claim is re-queried or dropped, at most twice." },
+  { icon: FileSearch, title: "Report", text: "Reporting writes the plain-language answer from verified claims only. Questions no tool can check are declined, not guessed." },
+  { icon: Zap, title: "Trigger", text: "When a data agent records a severe finding it sends a signed trigger. The orchestrator runs the checks on its own and posts a pre-verified brief." },
 ];
+
+const TRIGGER_TONE: Record<string, "good" | "warning" | "critical" | "muted"> = {
+  done: "good", running: "muted", pending: "muted", skipped: "warning", rejected: "critical", failed: "critical",
+};
+
+function Triggers({ items }: { items: TriggerT[] }) {
+  if (!items.length) return <Empty>No triggers yet. A data agent sends one when it records a high-severity dark period, position jump, identity conflict or rendezvous.</Empty>;
+  return (
+    <div className="max-h-[360px] space-y-1.5 overflow-y-auto pr-1">
+      {items.map((t) => {
+        const body = (
+          <>
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0 truncate text-[13px] text-ink">
+                <Zap size={12} className="mr-1 inline text-brand-500" />{t.vessel_name ?? `MMSI ${t.mmsi}`}
+                <span className="ml-1.5 text-ink-3">{fmt.label(t.anomaly_type)}{t.severity ? ` · ${t.severity}` : ""}</span>
+              </div>
+              <StatusPill tone={TRIGGER_TONE[t.status] ?? "muted"} pulse={t.status === "running"}>{t.status === "done" ? "briefed" : t.status}</StatusPill>
+            </div>
+            <div className="mt-1 font-mono text-[10.5px] uppercase tracking-wider text-ink-3">
+              from {t.sender_name} · {fmt.ago(t.created_at)}{t.investigation_status ? ` · report ${t.investigation_status}` : ""}
+            </div>
+            {(t.reason || t.status_detail) && <div className="mt-0.5 text-[11.5px] text-ink-3">{[t.reason, t.status_detail].filter(Boolean).join(" · ")}</div>}
+          </>
+        );
+        return t.investigation_id
+          ? <Link key={t.id} to={`/investigations/${t.investigation_id}`} className="block border border-line bg-panel-2 p-2.5 hover:border-line-2">{body}</Link>
+          : <div key={t.id} className="border border-line bg-panel-2 p-2.5">{body}</div>;
+      })}
+    </div>
+  );
+}
 
 export default function Agents() {
   const q = useActivity();
@@ -253,10 +238,11 @@ export default function Agents() {
   const [selected, setSelected] = useState("orchestrator");
   const [onlySelected, setOnlySelected] = useState(false);
   const [seenTop, setSeenTop] = useState(0);
+  const [runId, setRunId] = useState<string | null>(null);  // null: follow the newest running run
   const demo = useMutation({
     mutationFn: (question: string) => api<Envelope<S["InvestigationOut"]>>("/investigations", {
       method: "POST", body: JSON.stringify({ question, window: "24h" }) }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["agent-activity"] }); qc.invalidateQueries({ queryKey: ["investigations"] }); },
+    onSuccess: (r) => { setRunId(r.data.id); qc.invalidateQueries({ queryKey: ["agent-activity"] }); qc.invalidateQueries({ queryKey: ["investigations"] }); },
   });
   const d = q.data?.data;
   const topId = d?.events[0]?.id ?? 0;
@@ -270,16 +256,17 @@ export default function Agents() {
   const healthy = d.data_agents.filter((x) => x.state === "ok").length;
   const sel = d.agents.find((a) => a.id === selected) ?? d.agents[0];
   const st = d.totals.by_status_24h;
+  const run = d.runs.find((r) => r.id === runId) ?? d.runs.find((r) => r.status === "running") ?? d.runs[0];
 
   return (
     <div className="space-y-5">
       <div className="stagger grid grid-cols-2 gap-px border border-line bg-line sm:grid-cols-3 xl:grid-cols-6">
         {[
           { k: "Investigation agents", v: <CountUp value={d.agents.length} />, s: working ? `${working} working now` : "all idle, waiting for a question", hot: working > 0 },
-          { k: "Signed messages · 1 h", v: <CountUp value={d.totals.messages_1h} />, s: `${fmt.int(d.totals.messages_24h)} in 24 h` },
+          { k: "Signed messages · 1 h", v: <CountUp value={d.totals.messages_1h} />, s: `${fmt.int(d.totals.messages_24h)} in 24 h · ${d.totals.rejected_24h ? `${fmt.int(d.totals.rejected_24h)} rejected` : "none rejected"}` },
           { k: "Investigations · 24 h", v: <CountUp value={d.totals.investigations_24h} />, s: `${st.validated ?? 0} answered · ${st.unanswered ?? 0} declined · ${(st.blocked ?? 0) + (st.failed ?? 0)} stopped` },
           { k: "Avg answer time", v: d.totals.avg_pipeline_s != null ? <><CountUp value={d.totals.avg_pipeline_s} decimals={1} /><span className="text-[14px] text-ink-3"> s</span></> : "—", s: "question to verified report" },
-          { k: "Rejected messages · 24 h", v: <CountUp value={d.totals.rejected_24h} />, s: d.totals.rejected_24h ? "failed signature or allow-list" : "every message verified" },
+          { k: "Automatic briefs · 24 h", v: <CountUp value={d.totals.auto_briefs_24h} />, s: `from ${fmt.int(d.totals.triggers_24h)} signed trigger${d.totals.triggers_24h === 1 ? "" : "s"}` },
           { k: "Data agents running", v: <>{healthy}<span className="text-[14px] text-ink-3"> / {d.data_agents.length}</span></>, s: "always on, feeding the database" },
         ].map((t, i) => (
           <div key={t.k} style={{ "--i": i } as React.CSSProperties} className="bg-panel p-4">
@@ -290,28 +277,35 @@ export default function Agents() {
         ))}
       </div>
 
+      <Card>
+        <CardHeader icon={<GitBranch size={13} />} title="Agent workflow · live"
+          sub={run ? `“${run.question ?? "Ship investigation"}” — ${STAGE_LABEL[run.progress?.stage ?? ""] ?? run.status}` : "Start an investigation to watch the agents work"}
+          right={run && <StatusPill tone={STATUS_TONE[run.status] ?? "muted"} pulse={run.status === "running"}>{run.status}</StatusPill>} />
+        <AgentFlow run={run} agents={d.agents} onSelect={setSelected} />
+        <div className="insight mt-4 flex-wrap justify-between">
+          <span className="text-ink-3">Green: working now, with the tool being called. Faded: not needed by this plan. Click an agent for its details.</span>
+          <div className="flex flex-wrap gap-1.5">
+            {SAMPLES.slice(0, 2).map((s) => (
+              <button key={s} className="link-btn" disabled={demo.isPending} onClick={() => demo.mutate(s)}><Play size={11} />{s}</button>
+            ))}
+            <button className="link-btn" onClick={() => nav("/investigations")}>Ask your own<ArrowRight size={11} /></button>
+          </div>
+        </div>
+        {demo.error && <div className="mt-3"><ErrorBox error={demo.error} /></div>}
+      </Card>
+
       <div className="grid gap-5 xl:grid-cols-12">
-        <Card className="xl:col-span-8">
-          <CardHeader icon={<Bot size={13} />} title="Investigation agents · live"
-            sub="Each box is an agent. It lights up while working and the arrows pulse as signed messages pass. Click an agent for details."
-            right={<StatusPill tone={working ? "good" : "muted"} pulse={!!working}>{working ? `${working} working` : "idle"}</StatusPill>} />
-          <Pipeline agents={d.agents} events={d.events} now={d.now} selected={selected} onSelect={setSelected} />
-          <div className="insight mt-4 flex-wrap justify-between">
-            <span className="text-ink-3">All messages go through the orchestrator, signed with a per-agent key; the arrows show the order of work.</span>
-            <div className="flex flex-wrap gap-1.5">
-              {SAMPLES.slice(0, 2).map((s) => (
-                <button key={s} className="link-btn" disabled={demo.isPending} onClick={() => demo.mutate(s)}><Play size={11} />{s}</button>
-              ))}
-              <button className="link-btn" onClick={() => nav("/investigations")}>Ask your own<ArrowRight size={11} /></button>
-            </div>
-          </div>
-          {demo.error && <div className="mt-3"><ErrorBox error={demo.error} /></div>}
-        </Card>
         <Card className="xl:col-span-4">
-          <CardHeader icon={<Activity size={13} />} title="Investigations in flight" sub="The latest runs and which agents they used" />
-          <div className="max-h-[420px] space-y-2 overflow-y-auto pr-1">
-            {d.runs.length ? d.runs.map((r) => <RunCard key={r.id} r={r} />) : <Empty>No investigations yet. Start one to watch the agents work.</Empty>}
+          <CardHeader icon={<Activity size={13} />} title="Investigations in flight" sub="Click one to show it above; the newest running one is followed" />
+          <div className="max-h-[520px] space-y-2 overflow-y-auto pr-1">
+            {d.runs.length ? d.runs.map((r) => <RunCard key={r.id} r={r} active={r.id === run?.id} onSelect={() => setRunId(r.id)} />)
+              : <Empty>No investigations yet. Start one to watch the agents work.</Empty>}
           </div>
+        </Card>
+        <Card className="xl:col-span-8">
+          <CardHeader icon={<Bot size={13} />} title="Sub-agents at work" sub="Each sub-agent's reasoning loop: which tool it called, why, and what it found"
+            right={<StatusPill tone={working ? "good" : "muted"} pulse={!!working}>{working ? `${working} working` : "idle"}</StatusPill>} />
+          {run ? <StepFeed run={run} /> : <Empty>No investigations yet.</Empty>}
         </Card>
       </div>
 
@@ -329,7 +323,7 @@ export default function Agents() {
           <CardHeader icon={<Fingerprint size={13} />} title="Message stream"
             sub="Every message between agents, as written to the tamper-evident audit log"
             right={<button className={clsx("chip", onlySelected && "chip-active")} onClick={() => setOnlySelected((v) => !v)}>{onlySelected ? `Only ${sel?.name}` : "All agents"}</button>} />
-          <div className="max-h-[380px] overflow-y-auto">
+          <div className="max-h-[420px] overflow-y-auto">
             {events.length ? events.map((e) => <EventRow key={e.id} e={e} fresh={e.id > seenTop} />) : <Empty>No messages yet.</Empty>}
           </div>
         </Card>
@@ -342,8 +336,14 @@ export default function Agents() {
       </Card>
 
       <Card>
+        <CardHeader icon={<Zap size={13} />} title="Autonomous triggers"
+          sub="Signed events from the data agents. The orchestrator checks the signature and its rate limits, then runs data quality, route intelligence and analytics, validates and posts a brief." />
+        <Triggers items={d.triggers} />
+      </Card>
+
+      <Card>
         <CardHeader icon={<ShieldCheck size={13} />} title="How the agents work together" />
-        <ol className="grid gap-px bg-line sm:grid-cols-2 xl:grid-cols-4">
+        <ol className="grid gap-px bg-line sm:grid-cols-2 xl:grid-cols-5">
           {HOW.map((h, i) => (
             <li key={h.title} className="bg-panel p-4">
               <div className="flex items-center gap-2"><span className="font-mono text-[11px] text-ink-3">0{i + 1}</span><h.icon size={15} className="text-ink-2" /><span className="text-[14px] font-medium text-ink">{h.title}</span></div>

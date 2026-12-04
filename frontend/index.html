@@ -5,6 +5,16 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#08080a" />
     <title>Blacktide</title>
+    <script>
+      // Apply the saved theme before the first paint (see src/theme.tsx).
+      try {
+        if (localStorage.getItem("blacktide-theme") === "light") {
+          document.documentElement.dataset.theme = "light";
+          document.documentElement.style.colorScheme = "light";
+          document.querySelector('meta[name="theme-color"]').setAttribute("content", "#f7f7f8");
+        }
+      } catch (e) {}
+    </script>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2308080a'/%3E%3Cpath d='M6 8h20v9l-10 8-10-8z' fill='none' stroke='%23ededef' stroke-width='2.4'/%3E%3Cpath d='M10 17c2-1.4 4-1.4 6 0s4 1.4 6 0' fill='none' stroke='%23ededef' stroke-width='2'/%3E%3C/svg%3E" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from itertools import combinations
+from itertools import combinations, pairwise
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
@@ -163,6 +163,10 @@ def _track_feature(mmsi: int, fixes: list[Fix], start: datetime, end: datetime,
     idx = douglas_peucker(fixes, tolerance_m) if tolerance_m else list(range(len(fixes)))
     idx = downsample(idx, max_points)
     pts = [fixes[i] for i in idx]
+    # Longest silence inside each drawn segment, measured on the real fixes (not the simplified ones), so the
+    # map can show where the path between two reports is unknown.
+    gaps: list[float | None] = [None] + [
+        max((fixes[j].t - fixes[j - 1].t).total_seconds() for j in range(a + 1, b + 1)) for a, b in pairwise(idx)]
     geometry = ({"type": "LineString", "coordinates": [[round(p.lon, 6), round(p.lat, 6)] for p in pts]}
                 if len(pts) >= 2 else None)
     return TrackFeature.model_validate({
@@ -171,7 +175,8 @@ def _track_feature(mmsi: int, fixes: list[Fix], start: datetime, end: datetime,
             "mmsi": mmsi, "start": start, "end": end, "original_points": len(fixes),
             "returned_points": len(pts), "simplified": bool(tolerance_m) or len(pts) < len(fixes),
             "tolerance_m": tolerance_m,
-            "points": [{"t": p.t, "sog": p.sog, "cog": p.cog, "suspect_jump": p.suspect_jump} for p in pts],
+            "points": [{"t": p.t, "sog": p.sog, "cog": p.cog, "suspect_jump": p.suspect_jump, "gap_before_s": g}
+                       for p, g in zip(pts, gaps, strict=True)],
         },
     })
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -90,6 +91,14 @@ async def pool_lifespan() -> AsyncIterator[None]:
         if kafka:
             positions = KafkaPositionFeed(get_kafka_settings(), settings.database_url, get_bus(), feed.zones)
             tasks.append(asyncio.create_task(positions.run(stop), name="kafka-positions"))
+    if settings.agent_triggers:
+        try:
+            from investigation.triggers import TriggerService
+
+            service = TriggerService(settings.database_url, get_bus())
+            tasks.append(asyncio.create_task(service.run(stop), name="agent-triggers"))
+        except Exception as exc:  # no signing secret: investigations still work, data agents stay passive
+            logging.getLogger("api").warning("agent triggers disabled: %s", exc)
     try:
         yield
     finally:

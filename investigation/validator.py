@@ -171,6 +171,19 @@ async def verify_claim(conn: Conn, c: Claim, cache: dict[Any, Any]) -> dict[str,
             ok = fx is not None and _close(round(dev, 3), spec["deviation_km"], 1e-3)
         except (OSError, KeyError) as exc:
             found = f"model unavailable: {exc}"
+    elif t == "nearby_vessels":
+        # Own SQL (geometry distance on the stored points), not the specialist's query.
+        cur = await conn.execute("""
+            SELECT array_agg(o ORDER BY o) AS m FROM (
+                SELECT DISTINCT mmsi AS o FROM vessel_positions
+                WHERE mmsi <> %s AND event_time >= %s AND event_time < %s
+                  AND ST_Distance(geom, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography) <= %s
+                ORDER BY o LIMIT 50) x""",
+            (spec["mmsi"], _t(spec["start"]), _t(spec["end"]), spec["lon"], spec["lat"], spec["radius_nm"] * 1852))
+        r = await cur.fetchone()
+        others = list((r or {}).get("m") or [])[:50]
+        found = {"count": len(others), "others": others}
+        ok = len(others) == spec["expected"] and others == list(spec.get("others") or [])
     elif t in FLEET_CHECKS:
         found = await FLEET_CHECKS[t](conn, spec)
         from investigation.fleet import (

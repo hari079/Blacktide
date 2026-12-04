@@ -14,8 +14,8 @@ from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query
-from investigation.catalog import DATA_AGENTS, investigation_agents, links
-from pydantic import BaseModel
+from investigation.catalog import DATA_AGENTS, TRIGGERS_BY_DATA_AGENT, investigation_agents, links
+from pydantic import BaseModel, Field
 
 from services.api.v1.auth import Viewer
 from services.api.v1.common import Envelope, make_meta
@@ -35,6 +35,14 @@ class AgentStats(BaseModel):
     tool_calls_avg: float | None
 
 
+class ToolSpec(BaseModel):
+    name: str
+    doc: str
+    signature: str
+    cost: int
+    core: bool
+
+
 class Agent(BaseModel):
     id: str
     name: str
@@ -44,6 +52,7 @@ class Agent(BaseModel):
     tools: list[str]
     quota: int | None
     timeout_s: int | None
+    tool_specs: list[ToolSpec] = []
     state: str  # working | idle
     last_active: str | None
     stats: AgentStats
@@ -73,10 +82,88 @@ class RunStep(BaseModel):
     done: bool
 
 
+class ProgressStep(BaseModel):
+    n: int
+    by: str
+    action: str
+    args: dict[str, Any] | None = None
+    thought: str | None = None
+    state: str = "done"  # running | done
+    evidence: int | None = None
+    ms: int | None = None
+
+
+class ProgressTask(BaseModel):
+    id: str
+    agent: str
+    label: str
+    depends_on: list[str] = []
+    purpose: str | None = None
+    status: str = "pending"  # pending | running | done | failed
+    steps: int = 0
+    step: ProgressStep | None = Field(None, description="the tool step running now, or the last one")
+    tool_calls: int | None = None
+    evidence: int | None = None
+    ms: int | None = None
+    reasoner: str | None = None
+    stop_reason: str | None = None
+    error: str | None = None
+
+
+class RunProgress(BaseModel):
+    stage: str = Field(description="planning | gathering | drafting | explaining | validating | correcting | "
+                                   "reporting | done | declined | blocked | failed")
+    source: str | None = Field(None, description="who wrote the plan: llm | rules | trigger policy")
+    waves: list[list[str]] = []
+    tasks: list[ProgressTask] = []
+    round: int | None = None
+    claims: int | None = None
+    failed: int | None = None
+    counts: dict[str, int] | None = None
+    updated: str | None = None
+
+
+TERMINAL = {"validated": "done", "unanswered": "declined", "blocked": "blocked", "failed": "failed"}
+
+
+def _progress(inv: dict[str, Any], report: dict[str, Any]) -> RunProgress | None:
+    """The run's task DAG with live state: written by the orchestrator while it runs, rebuilt from the
+    stored plan for runs from before live progress existed."""
+    live = inv.get("progress") or {}
+    stage = TERMINAL.get(inv["status"], live.get("stage") or "planning")
+    if live.get("plan"):
+        state = live.get("tasks") or {}
+        tasks = [ProgressTask(**{**t, **{k: v for k, v in (state.get(t["id"]) or {}).items() if k != "started"}})
+                 for t in live["plan"]["tasks"]]
+        return RunProgress(stage=stage, source=live["plan"].get("source"), waves=live["plan"].get("waves") or [],
+                           tasks=tasks, round=live.get("round"), claims=live.get("claims"), failed=live.get("failed"),
+                           counts=live.get("counts"), updated=live.get("updated"))
+    plan = report.get("plan") or {}
+    if not plan.get("tasks"):
+        return RunProgress(stage=stage, updated=live.get("updated")) if live else None
+    runs = {r["task"]: r for r in report.get("agent_runs") or []}
+    tasks = []
+    for t in plan["tasks"]:
+        r = runs.get(t["id"]) or {}
+        last = (r.get("steps") or [None])[-1]
+        tasks.append(ProgressTask(
+            id=t["id"], agent=t["agent"], label=t.get("vessel_name") or t.get("question") or t["id"],
+            depends_on=t.get("depends_on") or [], purpose=t.get("purpose"), status=t.get("status", "done"),
+            steps=len(r.get("steps") or []), tool_calls=r.get("tool_calls"), evidence=r.get("evidence"),
+            ms=r.get("ms"), reasoner=r.get("reasoner"), stop_reason=r.get("stop_reason"),
+            step=ProgressStep(**{k: v for k, v in last.items() if k in ProgressStep.model_fields}) if last else None))
+    return RunProgress(stage=stage, source=plan.get("source"), waves=plan.get("waves") or [], tasks=tasks,
+                       round=len(report.get("repairs") or []) or None, claims=len(report.get("claims") or []),
+                       counts=(inv.get("validation") or {}).get("counts"))
+
+
 class AgentRun(BaseModel):
     id: str
     question: str | None
     status: str
+    origin: str = "analyst"
+    plan_source: str | None = None
+    repairs: int = 0
     created_by: str
     created_at: str
     completed_at: str | None
@@ -86,6 +173,7 @@ class AgentRun(BaseModel):
     claims: int | None
     verified: int | None
     steps: list[RunStep]
+    progress: RunProgress | None = None
 
 
 class DataAgent(BaseModel):
@@ -97,6 +185,24 @@ class DataAgent(BaseModel):
     last_active: str | None
     detail: str | None
     durations_s: list[float]
+    triggers: list[str] = []  # finding types this agent turns into automatic investigations
+
+
+class AgentTrigger(BaseModel):
+    id: int
+    created_at: str
+    sender: str
+    sender_name: str
+    mmsi: int
+    vessel_name: str | None
+    anomaly_id: int | None
+    anomaly_type: str | None
+    severity: str | None
+    reason: str | None
+    status: str
+    status_detail: str | None
+    investigation_id: str | None
+    investigation_status: str | None
 
 
 class AgentTotals(BaseModel):
@@ -107,6 +213,8 @@ class AgentTotals(BaseModel):
     by_status_24h: dict[str, int]
     avg_pipeline_s: float | None
     running: int
+    triggers_24h: int = 0
+    auto_briefs_24h: int = 0
 
 
 class AgentActivity(BaseModel):
@@ -116,6 +224,7 @@ class AgentActivity(BaseModel):
     runs: list[AgentRun]
     events: list[AgentEvent]
     data_agents: list[DataAgent]
+    triggers: list[AgentTrigger] = []
     totals: AgentTotals
 
 
@@ -166,11 +275,14 @@ async def _runs(conn: DBConn) -> list[AgentRun]:
         dur = (inv["completed_at"] - inv["created_at"]).total_seconds() if inv["completed_at"] else None
         out.append(AgentRun(
             id=str(inv["id"]), question=inv["question"], status=inv["status"], created_by=inv["created_by"],
+            origin=inv.get("origin") or "analyst", plan_source=(report.get("plan") or {}).get("source"),
+            repairs=len(report.get("repairs") or []),
             created_at=inv["created_at"].isoformat(), completed_at=_iso(inv["completed_at"]),
             duration_s=round(dur, 1) if dur is not None else None,
             mode=report.get("mode") or ("unanswered" if inv["status"] == "unanswered" else None),
             working=(["orchestrator", *pending] if running else []),
-            claims=len(report.get("claims") or []) or None, verified=counts.get("verified"), steps=steps))
+            claims=len(report.get("claims") or []) or None, verified=counts.get("verified"), steps=steps,
+            progress=_progress(inv, report)))
     return out
 
 
@@ -248,8 +360,28 @@ async def _data_agents(conn: DBConn, now: datetime) -> list[DataAgent]:
         else:
             state = "ok" if (now - last).total_seconds() <= a["every_s"] * 3 + 60 else "late"
         out.append(DataAgent(id=a["id"], name=a["name"], kind=a["kind"], role=a["role"], state=state,
-                             last_active=_iso(last), detail=detail, durations_s=durations))
+                             last_active=_iso(last), detail=detail, durations_s=durations,
+                             triggers=TRIGGERS_BY_DATA_AGENT.get(a["id"], [])))
     return out
+
+
+async def _triggers(conn: DBConn, limit: int = 20) -> list[AgentTrigger]:
+    from investigation.triggers import SENDER_NAME
+
+    try:
+        rows = await fetch_all(conn, """
+            SELECT t.*, v.name AS vessel_name, i.status AS inv_status FROM agent_triggers t
+            LEFT JOIN vessels v ON v.mmsi = t.mmsi LEFT JOIN investigations i ON i.id = t.investigation_id
+            ORDER BY t.id DESC LIMIT %s""", (limit,))
+    except Exception:  # table not migrated yet
+        return []
+    return [AgentTrigger(id=r["id"], created_at=r["created_at"].isoformat(), sender=r["sender"],
+                         sender_name=SENDER_NAME.get(r["sender"], r["sender"]), mmsi=r["mmsi"],
+                         vessel_name=r["vessel_name"], anomaly_id=r["anomaly_id"], anomaly_type=r["anomaly_type"],
+                         severity=r["severity"], reason=r["reason"], status=r["status"],
+                         status_detail=r["status_detail"],
+                         investigation_id=str(r["investigation_id"]) if r["investigation_id"] else None,
+                         investigation_status=r["inv_status"]) for r in rows]
 
 
 @router.get("/activity", response_model=Envelope[AgentActivity],
@@ -274,7 +406,7 @@ async def activity(_: Viewer, conn: Conn, limit: Annotated[int, Query(ge=10, le=
     for a in investigation_agents():
         s = stats.get(a["id"], {})
         agents.append(Agent(
-            **{k: a[k] for k in ("id", "name", "stage", "lane", "role", "tools", "quota", "timeout_s")},
+            **{k: a[k] for k in ("id", "name", "stage", "lane", "role", "tools", "quota", "timeout_s", "tool_specs")},
             state="working" if a["id"] in working else "idle", last_active=_iso(s.get("last")),
             stats=AgentStats(messages_24h=int(s.get("messages") or 0), runs_24h=int(s.get("runs") or 0),
                              avg_ms=round(s["avg_ms"], 1) if s.get("avg_ms") is not None else None,
@@ -293,7 +425,13 @@ async def activity(_: Viewer, conn: Conn, limit: Annotated[int, Query(ge=10, le=
         investigations_24h=sum(r["n"] for r in inv), by_status_24h={r["status"]: r["n"] for r in inv},
         avg_pipeline_s=round(sum(r["avg_s"] * r["n"] for r in done) / weight, 1) if weight else None,
         running=sum(1 for r in runs if r.status == "running"))
+    triggers = await _triggers(conn)
+    day_ago = now.timestamp() - 86400
+    totals.triggers_24h = sum(1 for t in triggers if datetime.fromisoformat(t.created_at).timestamp() > day_ago)
+    totals.auto_briefs_24h = sum(1 for t in triggers if t.investigation_id and t.status == "done"
+                                 and datetime.fromisoformat(t.created_at).timestamp() > day_ago)
     data = AgentActivity(now=now.isoformat(), agents=agents,
                          links=[AgentLink(source=x["from"], target=x["to"], kind=x["kind"]) for x in links()],
-                         runs=runs, events=events, data_agents=await _data_agents(conn, now), totals=totals)
+                         runs=runs, events=events, data_agents=await _data_agents(conn, now), triggers=triggers,
+                         totals=totals)
     return Envelope[AgentActivity](data=data, meta=make_meta("derived", method="audit_log + investigation traces"))

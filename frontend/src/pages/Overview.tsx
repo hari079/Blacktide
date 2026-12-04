@@ -7,9 +7,9 @@ import { api, fmt, type Envelope, type Page, type S } from "../api";
 import { REGIONS, useFilters } from "../Layout";
 import { BarSpark, Card, CardHeader, CLASS_COLOR, CountUp, ErrorBox, Insight, Meter, OTHER_COLOR, Radar, Segmented, SeverityBadge, Spinner, Stat, StatusPill } from "../ui";
 
-export const tooltipStyle = { borderRadius: 2, border: "1px solid #34343c", background: "#141418", color: "#ededef", boxShadow: "0 12px 30px rgba(0,0,0,.6)", fontSize: 12 };
-export const axisTick = { fill: "#71717a", fontSize: 10.5, fontFamily: "Geist Mono, monospace" };
-const GRID = "#1f1f25";
+export const tooltipStyle = { borderRadius: 2, border: "1px solid rgb(var(--line-2))", background: "rgb(var(--panel-2))", color: "rgb(var(--ink))", boxShadow: "var(--shadow-pop)", fontSize: 12 };
+export const axisTick = { fill: "rgb(var(--ink-3))", fontSize: 10.5, fontFamily: "Geist Mono, monospace" };
+const GRID = "rgb(var(--line))";
 const OPEN_LIMIT = 500;
 
 interface WindowMetric { window_start: string; window_end: string; region: string; active_vessels: number | null; positions: number | null; mean_sog_knots: number | null }
@@ -45,7 +45,7 @@ function ActiveVessels({ s }: { s: S["FleetSummary"] }) {
   const parts = useMemo(() => {
     if (by === "region") {
       return s.coverage.map((c, i) => ({ key: c.region, label: REGIONS[c.region]?.label ?? c.region, n: c.vessels,
-        color: ["#ededef", "#3b8ff0", "#22c48a", "#f07a45"][i] ?? OTHER_COLOR })).slice(0, 4);
+        color: ["rgb(var(--ink))", "#3b8ff0", "#22c48a", "#f07a45"][i] ?? OTHER_COLOR })).slice(0, 4);
     }
     const named = (["cargo", "tanker", "passenger"] as const).map((k) => ({ key: k, label: k, n: s.class_breakdown[k] ?? 0, color: CLASS_COLOR[k] }));
     const other = Object.entries(s.class_breakdown).filter(([k]) => !(k in CLASS_COLOR)).reduce((a, [, v]) => a + v, 0);
@@ -105,7 +105,7 @@ function FeedHealth() {
               <ResponsiveContainer>
                 <LineChart data={series}>
                   <Tooltip contentStyle={tooltipStyle} formatter={(v: number) => [`${v} msg/s`, "rate"]} labelFormatter={(l) => l} />
-                  <Line type="monotone" dataKey="v" stroke="#ededef" strokeWidth={1.5} dot={false} isAnimationActive={false} />
+                  <Line type="monotone" dataKey="v" stroke="rgb(var(--ink))" strokeWidth={1.5} dot={false} isAnimationActive={false} />
                 </LineChart>
               </ResponsiveContainer>
             </div>
@@ -179,9 +179,9 @@ function AnomalyPipeline({ s, open }: { s: S["FleetSummary"]; open: S["Anomaly"]
               const [a, b, c] = steps.map((x) => h(x.n));
               const k = 1 - i * 0.25;
               const path = `M0 ${45 - (a * k) / 2} C 80 ${45 - (a * k) / 2}, 70 ${45 - (b * k) / 2}, 150 ${45 - (b * k) / 2} S 230 ${45 - (c * k) / 2}, 300 ${45 - (c * k) / 2} L 300 ${45 + (c * k) / 2} C 230 ${45 + (c * k) / 2}, 220 ${45 + (b * k) / 2}, 150 ${45 + (b * k) / 2} S 70 ${45 + (a * k) / 2}, 0 ${45 + (a * k) / 2} Z`;
-              return <path key={i} d={path} fill="#ededef" opacity={o * 0.32} />;
+              return <path key={i} d={path} fill="rgb(var(--ink))" opacity={o * 0.32} />;
             })}
-            <line x1="150" y1="0" x2="150" y2="90" stroke="#34343c" strokeDasharray="2 3" />
+            <line x1="150" y1="0" x2="150" y2="90" stroke="rgb(var(--line-2))" strokeDasharray="2 3" />
           </svg>
           <div className="grid grid-cols-3">{steps.map((st) => <CountUp key={st.label} value={st.n} className="num block text-lg" />)}</div>
         </div>
@@ -206,10 +206,10 @@ function TrafficByRegion({ s }: { s: S["FleetSummary"] }) {
             <CartesianGrid vertical={false} stroke={GRID} />
             <XAxis dataKey="name" tickLine={false} axisLine={false} tick={axisTick} interval={0} angle={-25} textAnchor="end" height={52} />
             <YAxis tickLine={false} axisLine={false} tick={axisTick} />
-            <Tooltip cursor={{ fill: "rgba(255,255,255,.04)" }} contentStyle={tooltipStyle}
+            <Tooltip cursor={{ fill: "rgb(var(--ink) / .04)" }} contentStyle={tooltipStyle}
               formatter={(v: number, k: string) => [fmt.int(v), k === "vessels" ? "vessels" : "positions"]} />
-            <Bar dataKey="vessels" fill="#ededef" maxBarSize={44} animationDuration={900}>
-              <LabelList dataKey="vessels" position="top" formatter={(v: number) => fmt.int(v)} style={{ fill: "#a1a1aa", fontSize: 10.5, fontFamily: "Geist Mono, monospace" }} />
+            <Bar dataKey="vessels" fill="rgb(var(--ink))" maxBarSize={44} animationDuration={900}>
+              <LabelList dataKey="vessels" position="top" formatter={(v: number) => fmt.int(v)} style={{ fill: "rgb(var(--ink-2))", fontSize: 10.5, fontFamily: "Geist Mono, monospace" }} />
             </Bar>
           </BarChart>
         </ResponsiveContainer>
@@ -255,13 +255,13 @@ function RollingWindows() {
               <ResponsiveContainer>
                 <AreaChart data={series} margin={{ left: -18, right: 4, top: 6 }}>
                   <defs>
-                    <linearGradient id="winFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#ededef" stopOpacity={0.25} /><stop offset="100%" stopColor="#ededef" stopOpacity={0} /></linearGradient>
+                    <linearGradient id="winFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="rgb(var(--ink))" stopOpacity={0.25} /><stop offset="100%" stopColor="rgb(var(--ink))" stopOpacity={0} /></linearGradient>
                   </defs>
                   <CartesianGrid vertical={false} stroke={GRID} />
                   <XAxis dataKey="t" tickLine={false} axisLine={false} tick={axisTick} minTickGap={24} />
                   <YAxis tickLine={false} axisLine={false} tick={axisTick} />
                   <Tooltip contentStyle={tooltipStyle} formatter={(v: number) => [fmt.int(v), "active vessels"]} />
-                  <Area type="monotone" dataKey="v" stroke="#ededef" strokeWidth={1.5} fill="url(#winFill)" animationDuration={900} />
+                  <Area type="monotone" dataKey="v" stroke="rgb(var(--ink))" strokeWidth={1.5} fill="url(#winFill)" animationDuration={900} />
                 </AreaChart>
               </ResponsiveContainer>
             </div>

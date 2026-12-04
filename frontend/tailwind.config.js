@@ -13,21 +13,23 @@ export default {
         mono: ["Geist Mono", "JetBrains Mono", "ui-monospace", "monospace"],
       },
       colors: {
-        // Text on the dark canvas: primary, secondary, muted.
-        ink: { DEFAULT: "#ededef", 2: "#a1a1aa", 3: "#71717a" },
+        // Every colour is a CSS variable (src/index.css): dark by default, light under [data-theme="light"].
+        // Text: primary, secondary, muted.
+        ink: { DEFAULT: "rgb(var(--ink) / <alpha-value>)", 2: "rgb(var(--ink-2) / <alpha-value>)", 3: "rgb(var(--ink-3) / <alpha-value>)" },
         // Surfaces.
-        canvas: "#08080a",
-        panel: { DEFAULT: "#0f0f12", 2: "#141418", 3: "#1b1b20" },
-        line: { DEFAULT: "#26262c", 2: "#34343c" },
-        // Monochrome accent (white on black), with subtle tints for selection.
-        brand: { 50: "#17171b", 100: "#1f1f24", 200: "#2c2c33", 400: "#a1a1aa", 500: "#d4d4d8", 600: "#ededef", 700: "#ffffff", 900: "#ffffff" },
-        // Chart roles (validated categorical order).
-        s1: "#3b8ff0", s2: "#f07a45", s3: "#22c48a", s4: "#f2b01e",
-        good: "#22c55e", warning: "#f2b01e", serious: "#f07a45", critical: "#ef4444",
+        canvas: "rgb(var(--canvas) / <alpha-value>)",
+        panel: { DEFAULT: "rgb(var(--panel) / <alpha-value>)", 2: "rgb(var(--panel-2) / <alpha-value>)", 3: "rgb(var(--panel-3) / <alpha-value>)" },
+        line: { DEFAULT: "rgb(var(--line) / <alpha-value>)", 2: "rgb(var(--line-2) / <alpha-value>)", 3: "rgb(var(--line-3) / <alpha-value>)" },
+        // Monochrome accent (ink on canvas), with subtle tints for selection.
+        brand: { 50: "rgb(var(--brand-50) / <alpha-value>)", 100: "rgb(var(--brand-100) / <alpha-value>)", 200: "rgb(var(--brand-200) / <alpha-value>)", 400: "rgb(var(--brand-400) / <alpha-value>)",
+                 500: "rgb(var(--brand-500) / <alpha-value>)", 600: "rgb(var(--brand-600) / <alpha-value>)", 700: "rgb(var(--brand-700) / <alpha-value>)", 900: "rgb(var(--brand-700) / <alpha-value>)" },
+        // Chart roles (validated categorical order) and status colours.
+        s1: "rgb(var(--s1) / <alpha-value>)", s2: "rgb(var(--s2) / <alpha-value>)", s3: "rgb(var(--s3) / <alpha-value>)", s4: "rgb(var(--s4) / <alpha-value>)",
+        good: "rgb(var(--good) / <alpha-value>)", warning: "rgb(var(--warning) / <alpha-value>)", serious: "rgb(var(--serious) / <alpha-value>)", critical: "rgb(var(--critical) / <alpha-value>)",
       },
       boxShadow: {
-        card: "0 0 0 1px rgba(255,255,255,0.02), 0 24px 48px -32px rgba(0,0,0,0.9)",
-        glow: "0 0 0 1px rgba(255,255,255,0.06), 0 0 40px -12px rgba(255,255,255,0.18)",
+        card: "var(--shadow-card)",
+        glow: "var(--shadow-glow)",
       },
       keyframes: {
         rise: { "0%": { opacity: "0", transform: "translateY(10px)" }, "100%": { opacity: "1", transform: "none" } },

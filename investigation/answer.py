@@ -43,6 +43,7 @@ MAX_CHARS = 1400
 MAX_SENTENCES = 6
 CITE = re.compile(r"\[(C\d+)\]")
 EXCLUSIVE = re.compile(r"\b(only|all|every|each of|entire|whole fleet)\b", re.I)
+QUOTED = re.compile(r"(?<![A-Za-z0-9])['\"\u2018\u201c]([^'\"\u2019\u201d]{2,80})['\"\u2019\u201d](?![A-Za-z0-9])")
 NEGATION = re.compile(r"\b(no|none|not any|never|zero|nothing)\b", re.I)
 
 SYSTEM = """You are the answer agent of a maritime intelligence system. An analyst asked a question. Other
@@ -64,10 +65,11 @@ Answer the analyst's exact question in plain English for a non-specialist:
 - Distance from the usual shipping lanes measures deviation: say whether it is normal or unusual as the
   summary does. There is no planned route in the data.
 
-Reply with JSON only, in this form:
-{"sentences": [{"text": "No diversion is flagged: it was 26.8 km from the usual routes, which is normal.",
-"facts": ["C25"]}, {"text": "Its declared destination is 'USBAL>USNYK' (likely Baltimore to New York).",
-"facts": ["C24"]}]}"""
+- Only quote text that is written in a fact. If no fact gives a destination, say the data does not show one.
+
+Reply with JSON only, in this form (the placeholders show the shape; never copy them):
+{"sentences": [{"text": "<direct answer, with a number copied from fact Ca>", "facts": ["Ca"]},
+{"text": "<supporting detail quoting '<text from fact Cb>'>", "facts": ["Cb"]}]}"""
 
 
 def _num(tok: str) -> float | None:
@@ -149,6 +151,12 @@ def check(sentences: list[dict[str, Any]], claims: list[dict[str, Any]], questio
         # "ALEXANDRIA is the only tanker rated WARNING" can only rest on a count, never on one listed ship.
         if EXCLUSIVE.search(s["text"]) and not any(by_id[f]["kind"] == "count" for f in s["facts"]):
             problems.append(f"sentence {i} says only/all/every but cites no count fact to support it")
+        # Quoted text (a destination, a name) must be written in the facts this sentence cites, word for word.
+        cited = " ".join(by_id[f]["text"] for f in s["facts"]).lower()
+        for q in QUOTED.findall(s["text"]):
+            if q.strip().lower() not in cited:
+                problems.append(f"sentence {i} quotes '{q}', which is not in the facts it cites ({', '.join(s['facts'])})")
+                break
         allowed = set().union(*(_fact_numbers(by_id[f]) for f in s["facts"])) | asked
         bad = [n for n in sorted(numbers_in(s["text"])) if n not in allowed and not _rounds_to(n, allowed)]
         if bad:
@@ -178,7 +186,8 @@ def _facts_block(claims: list[dict[str, Any]]) -> str:
 
 def _summary(report: dict[str, Any]) -> tuple[str, list[str]]:
     plain = report.get("plain") or {}
-    blocks = ([plain["fleet"]] if plain.get("fleet") else []) + (plain.get("vessels") or [])
+    fleets = plain.get("fleets") or ([plain["fleet"]] if plain.get("fleet") else [])
+    blocks = (plain.get("vessels") or []) + fleets  # a ship named in the question comes first
     text = " ".join(b["headline"] for b in blocks)
     ids = [i for b in blocks for i in b.get("headline_claim_ids", [])]
     return text, ids
