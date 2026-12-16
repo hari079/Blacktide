@@ -26,6 +26,7 @@ and a tool-call quota, and every message is traced and written to the hash-chain
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import os
 import re
@@ -274,7 +275,7 @@ async def planner_agent(env: Envelope, rt: Runtime) -> dict[str, Any]:
         r = await planning.make_plan(p.get("question"), p["vessels"], p["window"], bool(p.get("fleet_only")))
         return {"plan": r["plan"].model_dump(), "source": r["source"], "notes": r["notes"], "attempts": r["attempts"]}
     async with await rt.conn() as c:
-        return (await fleet.plan(c, p.get("question"), p["window"])).to_dict()
+        return (await fleet.plan(c, p.get("question"), p["window"], p.get("original"))).to_dict()
 
 
 # "Where was MARIBO MAERSK going?", "where is it headed": the ship's name sits between the words.
@@ -625,14 +626,23 @@ async def _orchestrate(rt: Runtime, question: str | None, vessels: list[dict[str
                 "mmsi": [v["mmsi"] for v in vessels], "error": reason}
     scopes: dict[str, dict[str, Any]] = {}  # fleet tasks: area, ship types, topics and window, read by rules
     unanswered: list[str] = []
+    read: dict[str, dict[str, Any]] = {}  # each distinct question is read once, however many tasks repeat it
+
+    async def read_scope(q: str | None, original: str | None) -> dict[str, Any]:
+        key = json.dumps([q, original])
+        if key not in read:
+            read[key] = await rt.request("planner", "plan", {"question": q, "window": window, "original": original})
+        return copy.deepcopy(read[key])
+
+    seen: dict[str, str] = {}  # what a scope covers -> the task that already covers it
     for t in plan.tasks:
         if t.agent != "fleet":
             continue
-        scope = await rt.request("planner", "plan", {"question": t.question, "window": window})
+        scope = await read_scope(t.question, question)
         if scope.get("unsupported") and question and t.question != question:
             # The planner's sub-question lost what made it answerable (often the area): read the scope from
             # the analyst's own words instead.
-            retry = await rt.request("planner", "plan", {"question": question, "window": window})
+            retry = await read_scope(question, None)
             if not retry.get("unsupported"):
                 notes.append(f"{t.id}: the sub-question \"{t.question}\" matched nothing checkable; its scope was "
                              "read from the original question.")
@@ -640,6 +650,11 @@ async def _orchestrate(rt: Runtime, question: str | None, vessels: list[dict[str
         if scope.get("unsupported"):
             unanswered.append(scope["unsupported"])
             continue
+        same = json.dumps({k: v for k, v in scope.items() if k != "reading"}, sort_keys=True, default=str)
+        if same in seen:  # two sub-questions that read the same would only repeat the same counts
+            notes.append(f"{t.id}: same area, ships and topics as {seen[same]}, so it was merged into it.")
+            continue
+        seen[same] = t.id
         if near:
             scope["reading"].append("No ship matched the question by name; if you meant one, put its name in quotes "
                                     "or give its MMSI. Close names: " + ", ".join(near) + ".")
@@ -785,7 +800,7 @@ async def _orchestrate(rt: Runtime, question: str | None, vessels: list[dict[str
     # 5. Report.
     names = _names(vessels)
     fleet_scopes: list[dict[str, Any]] = [{"task": t.id, "scope": scopes[t.id]} for t in fleet_tasks]
-    desc = " and ".join(fleet.scope_desc(fs["scope"]) for fs in fleet_scopes)
+    desc = " and ".join(dict.fromkeys(fleet.scope_desc(fs["scope"]) for fs in fleet_scopes))  # same scope once
     title = {"vessel": f"Investigation: {names}", "fleet": f"Fleet question: {desc[:1].upper()}{desc[1:]}",
              "mixed": f"Investigation: {names}, and {desc}"}[mode]
     if origin == "trigger":

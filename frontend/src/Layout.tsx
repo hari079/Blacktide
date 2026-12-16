@@ -54,8 +54,8 @@ function FilterSelect({ icon, label, value, options, onChange }: {
 }
 
 function StatusStrip() {
-  const h = useQuery({ queryKey: ["ingestion-health"], refetchInterval: 5000, queryFn: () => api<S["IngestionHealth"]>("/health/ingestion") });
-  const lat = useQuery({ queryKey: ["latency"], refetchInterval: 5000, queryFn: () => api<{ p50_ms: number | null; p95_ms: number | null }>("/health/latency") });
+  const h = useQuery({ queryKey: ["ingestion-health"], refetchInterval: 5000, refetchIntervalInBackground: true, queryFn: () => api<S["IngestionHealth"]>("/health/ingestion") });
+  const lat = useQuery({ queryKey: ["latency"], refetchInterval: 5000, refetchIntervalInBackground: true, queryFn: () => api<{ p50_ms: number | null; p95_ms: number | null }>("/health/latency") });
   const producer = h.data?.instances.find((i) => i.instance.endsWith("-producer"));
   const rate = producer ? Object.values(producer.messages_per_sec_60s).reduce((a, b) => a + b, 0) : null;
   const ok = h.data?.status === "ok";

@@ -295,6 +295,34 @@ async def test_mixed_plan_from_the_model(seeded: None, monkeypatch: pytest.Monke
 
 
 @pytest.mark.asyncio
+async def test_many_repeated_fleet_tasks_are_read_once_and_merged(seeded: None,  # noqa: F811
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """A model plan with many fleet sub-questions that read the same (or read nothing, like "24h") must
+    not use up the planner's quota: each distinct question is read once and same-scope tasks merge."""
+    assert DSN
+    monkeypatch.setenv("AGENT_SIGNING_SECRET", SECRET)
+    monkeypatch.setenv("AGENT_PLANNER", "llm")
+    react.reasoner_breaker.success()
+    sql("DELETE FROM places")
+    sql("""INSERT INTO places (id, name, ascii, country, country_name, admin1, population, lat, lon, geom) VALUES
+           (7, 'Testhaven', 'Testhaven', 'GB', 'United Kingdom', 'England', 5000, 50.1, -2.0,
+            ST_SetSRID(ST_MakePoint(-2.0, 50.1), 4326)::geography)""")
+    sql("INSERT INTO place_names (place_id, name) VALUES (7, 'san miguel de testhaven')")
+    tasks = [{"id": f"T{i + 1}", "agent": "fleet", "question": q, "purpose": "count"}
+             for i, q in enumerate(["near san miguel de testhaven", "24h"] * 5)]
+    monkeypatch.setattr("ship_analytics.llm.LLMProvider.__init__", lambda self: None)
+    monkeypatch.setattr("ship_analytics.llm.LLMProvider.chat",
+                        lambda self, s, u, temperature=0.2, json_mode=False: json.dumps({"tasks": tasks}))
+    r = await agents.run_investigation(DSN, str(uuid.uuid4()), "how many vessels are tracked near san miguel de "
+                                       "testhaven", None, "24h")
+    assert r["status"] == "validated", r.get("error") or r.get("validation", {}).get("blocking")
+    rep = r["report"]
+    assert [t["agent"] for t in rep["plan"]["tasks"]] == ["fleet"]
+    total = rep["claims"][0]
+    assert total["verify"]["near"]["id"] == 7 and total["value"] == 1
+
+
+@pytest.mark.asyncio
 async def test_validator_feedback_corrects_or_blocks(seeded: None, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     assert DSN
     monkeypatch.setenv("AGENT_SIGNING_SECRET", SECRET)

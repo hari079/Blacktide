@@ -31,7 +31,8 @@ def test_plan_words(question: str, regions: list[str], classes: list[str], types
     ("Is IMO 9074729 in port?", None, "vessel"),
     ("Is 'NORTHERN TEST' near the Channel?", None, "vessel"),  # a quoted name wins over an area
     ("How busy is the North Sea?", [235070805], "vessel"),  # an MMSI given in the form wins
-    ("What happened today?", None, "vessel"),  # tried as a ship name first, then answered for the fleet
+    ("What happened today?", None, "vessel"),
+    ("How busy is it near Shingu, Japan?", None, "fleet"),  # a topic near a named place is about the area  # tried as a ship name first, then answered for the fleet
 ])
 def test_route(question: str, mmsi: list[int] | None, expected: str) -> None:
     assert route(question, mmsi) == expected
@@ -55,3 +56,21 @@ def test_live_tolerance_comes_from_the_filters() -> None:
 
 def test_every_configured_region_has_words() -> None:
     assert set(fleet.region_table()) <= set(fleet.REGION_ALIASES)
+
+
+def test_longer_region_phrase_wins() -> None:
+    w = lambda q: fleet.plan_words(q)["regions"]  # noqa: E731
+    assert w("what is the traffic in india west coast?") == ["india_west_coast"]
+    assert w("ships on the west coast of india") == ["india_west_coast"]
+    assert w("how busy is the west coast?") == ["us_west_coast"]
+    assert w("us west coast and india") == ["india_west_coast", "us_west_coast"]
+
+
+def test_places_after_near_words_and_radius() -> None:
+    c = fleet.near_candidates("what is the traffic level near shingu, japan?")
+    assert c[0] == ("shingu", "japan", False)
+    assert fleet.near_candidates("ships within 10 km of dover")[0] == ("dover", None, True)
+    assert fleet.near_candidates("ships in the last 6 hours") == []  # time words are not places
+    assert fleet.near_radius_m("ships near shingu") == (37040.0, "20 nm")
+    assert fleet.near_radius_m("ships within 5 nm of x") == (9260.0, "5 nm")
+    assert fleet.near_radius_m("within 9000 km of x")[0] == fleet.MAX_NEAR_KM * 1000

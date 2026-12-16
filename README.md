@@ -153,7 +153,16 @@ Details: [docs/INVESTIGATIONS.md](docs/INVESTIGATIONS.md).
    docker compose exec -e DEV_PW=choose-a-password api python -m services.api.v1.auth create-user analyst --role analyst --password-env DEV_PW
    ```
 
-5. **Start the dashboard** and open http://localhost:5173.
+5. **Load place names** (once), so questions such as "traffic near Shingu, Wakayama" can be answered for a
+   circle around a town. Download `cities1000.zip`, `countryInfo.txt` and `admin1CodesASCII.txt` from
+   [GeoNames](https://download.geonames.org/export/dump/) into `data/reference/geonames`, unzip the first,
+   then:
+
+   ```bash
+   DATABASE_URL=postgresql://ship:<password>@127.0.0.1:5433/ship python -m enrich.seed_places
+   ```
+
+6. **Start the dashboard** and open http://localhost:5173.
 
    ```bash
    npm --prefix frontend install
@@ -248,4 +257,5 @@ python -m pytest tests --ignore=tests/spark_tests
 - Live AIS: [AISStream](https://aisstream.io)
 - Historical AIS for training: [Danish Maritime Authority](http://aisdata.ais.dk/)
 - Basemaps: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, © [CARTO](https://carto.com/)
+- Place names: [GeoNames](https://www.geonames.org/) (CC BY 4.0)
 - Local language model: [Qwen2.5](https://github.com/QwenLM/Qwen2.5) via [Ollama](https://ollama.com)

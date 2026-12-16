@@ -1,6 +1,6 @@
 import clsx from "clsx";
 import { AlertTriangle, CheckCircle2, ChevronRight, CircleAlert, Info, Loader2, OctagonAlert } from "lucide-react";
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 
 /** Blacktide mark: a hull-shaped shield with a swell line. */
@@ -129,35 +129,55 @@ export function Segmented<T extends string>({ value, options, onChange }: {
   return (
     <div className="flex flex-wrap gap-1">
       {options.map((o) => (
-        <button key={o.value} onClick={() => onChange(o.value)} className={clsx("chip", value === o.value && "chip-active")}>{o.label}</button>
+        <button key={o.value} type="button" onClick={() => onChange(o.value)} className={clsx("chip", value === o.value && "chip-active")}>{o.label}</button>
       ))}
     </div>
   );
 }
 
 /** Animates from the previous value to the new one (respects reduced motion). */
-export function CountUp({ value, decimals = 0, duration = 900, className }: { value: number | null | undefined; decimals?: number; duration?: number; className?: string }) {
-  const [shown, setShown] = useState(value ?? 0);
-  const from = useRef(value ?? 0);
-  useEffect(() => {
-    if (value == null) return;
-    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const start = from.current;
-    if (reduce || start === value) { setShown(value); from.current = value; return; }
-    const t0 = performance.now();
-    let raf = 0;
-    const tick = (t: number) => {
-      const k = Math.min(1, (t - t0) / duration);
-      const eased = 1 - Math.pow(1 - k, 3);
-      setShown(start + (value - start) * eased);
-      if (k < 1) raf = requestAnimationFrame(tick);
-      else from.current = value;
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [value, duration]);
+/** One digit as a vertical 0-9 strip that slides to its value. The hidden digit in normal flow keeps the
+ *  width and the text baseline, so the number lines up with units written next to it. */
+function DigitColumn({ d, ready }: { d: number; ready: boolean }) {
+  return (
+    <span className="relative inline-block" style={{ clipPath: "inset(0 -0.15em)" }} aria-hidden>
+      <span className="invisible">0</span>
+      <span className="absolute left-0 top-0 flex flex-col motion-safe:transition-transform motion-safe:duration-[1800ms]"
+        style={{ transform: `translateY(-${(ready ? d : 0) * 10}%)`, transitionTimingFunction: "cubic-bezier(.22,1,.36,1)" }}>
+        {Array.from({ length: 10 }, (_, i) => <span key={i}>{i}</span>)}
+      </span>
+    </span>
+  );
+}
+
+/** A number whose digits slide to each new value (odometer style); on first show they roll up from 0. */
+export function CountUp({ value, decimals = 0, className }: { value: number | null | undefined; decimals?: number; duration?: number; className?: string }) {
+  const [ready, setReady] = useState(false);
+  useEffect(() => { const t = window.setTimeout(() => setReady(true), 40); return () => window.clearTimeout(t); }, []);
   if (value == null) return <span className={className}>—</span>;
-  return <span className={className}>{shown.toLocaleString("en-GB", { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}</span>;
+  const text = value.toLocaleString("en-GB", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+  const chars = [...text];
+  return (
+    <span className={clsx(className, "inline-flex whitespace-nowrap tabular-nums")} aria-label={text} role="text">
+      {chars.map((c, i) => {
+        const key = chars.length - i;  // keyed from the right, so units stay units when the number gains a digit
+        return /\d/.test(c) ? <DigitColumn key={key} d={Number(c)} ready={ready} /> : <span key={key} aria-hidden>{c}</span>;
+      })}
+    </span>
+  );
+}
+
+/** "updated 4 s ago" for a query's last successful fetch; ticks every second. */
+export function Freshness({ at, className }: { at: number | undefined; className?: string }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = window.setInterval(() => setNow(Date.now()), 1000); return () => window.clearInterval(t); }, []);
+  if (!at) return null;
+  const s = Math.max(0, Math.round((now - at) / 1000));
+  return (
+    <span className={clsx("inline-flex items-center gap-1.5 font-mono text-[10.5px] text-ink-3", className)}>
+      <span className="live-dot" />live · updated {s < 2 ? "just now" : `${s} s ago`}
+    </span>
+  );
 }
 
 /** Thin horizontal meter with a label and value, as used for coverage breakdowns. */
@@ -168,8 +188,8 @@ export function Meter({ label, value, max, right, delay = 0 }: { label: ReactNod
         <span className="truncate text-ink-2">{label}</span>
         <span className="num text-ink">{right ?? value.toLocaleString("en-GB")}</span>
       </div>
-      <div className="mt-1.5 h-[5px] bg-[repeating-linear-gradient(90deg,#26262c_0_2px,transparent_2px_4px)]">
-        <div className="h-full origin-left animate-growx bg-[repeating-linear-gradient(90deg,#ededef_0_2px,transparent_2px_4px)]"
+      <div className="mt-1.5 h-[5px] bg-[repeating-linear-gradient(90deg,rgb(var(--line-2))_0_2px,transparent_2px_4px)]">
+        <div className="h-full origin-left animate-growx bg-[repeating-linear-gradient(90deg,rgb(var(--ink))_0_2px,transparent_2px_4px)] transition-[width] duration-700 ease-out"
           style={{ width: `${Math.max(1, (value / Math.max(1, max)) * 100)}%`, animationDelay: `${delay}ms` }} />
       </div>
     </div>

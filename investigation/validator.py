@@ -222,6 +222,28 @@ def _envelopes(regions: list[str], col: str) -> tuple[str, list[Any]]:
     return ("(" + " OR ".join(clauses) + ")" if clauses else "FALSE"), params
 
 
+async def _near(conn: Conn, spec: dict[str, Any], col: str) -> tuple[str, list[Any]] | None:
+    """The circle around a named place. Coordinates come from the places / ports table by id, never
+    from the claim; a missing place or an unreasonable radius makes the check fail (None)."""
+    n = spec.get("near")
+    if not n:
+        return "TRUE", []
+    radius = float(n.get("radius_m") or 0)
+    if not 0 < radius <= 500_000:
+        return None
+    if n.get("source") == "place":
+        r = await _one(conn, "SELECT lat, lon FROM places WHERE id = %s", (int(n["id"]),))
+    elif n.get("source") == "port":
+        r = await _one(conn, "SELECT ST_Y(center::geometry) AS lat, ST_X(center::geometry) AS lon FROM ports "
+                             "WHERE id = %s", (int(n["id"]),))
+    else:
+        return None
+    if not r:
+        return None
+    return (f"ST_DWithin(({col})::geography, ST_SetSRID(ST_MakePoint(%s, %s), 4326)::geography, %s)",
+            [r["lon"], r["lat"], radius])
+
+
 async def _fleet_vessels(conn: Conn, spec: dict[str, Any]) -> int:
     end = _t(spec["end"])
     sql = ["SELECT count(DISTINCT p.mmsi) AS n FROM vessel_positions p",
@@ -233,6 +255,11 @@ async def _fleet_vessels(conn: Conn, spec: dict[str, Any]) -> int:
     if spec.get("classes"):
         sql.append("AND p.mmsi IN (SELECT mmsi FROM vessels WHERE vessel_class = ANY(%s))")
         params.append(spec["classes"])
+    near = await _near(conn, spec, "p.geom")
+    if near is None:
+        return -1
+    sql.append("AND " + near[0])
+    params += near[1]
     r = await _one(conn, " ".join(sql), params)
     return int(r["n"]) if r else -1
 
@@ -254,6 +281,11 @@ async def _fleet_anomalies(conn: Conn, spec: dict[str, Any]) -> int:
         sql.append(f"AND ((x.geom IS NOT NULL AND {box}) OR (x.geom IS NULL AND x.mmsi IN "
                    "(SELECT mmsi FROM vessel_latest WHERE region = ANY(%s))))")
         params += [*bp, spec["regions"]]
+    near = await _near(conn, spec, "COALESCE(x.geom, (SELECT geom FROM vessel_latest WHERE mmsi = x.mmsi)::geography)")
+    if near is None:
+        return -1
+    sql.append("AND " + near[0])
+    params += near[1]
     r = await _one(conn, " ".join(sql), params)
     return int(r["n"]) if r else -1
 
@@ -276,6 +308,11 @@ async def _fleet_risk(conn: Conn, spec: dict[str, Any]) -> int:
     if spec.get("classes"):
         sql.append("AND r.mmsi IN (SELECT mmsi FROM vessels WHERE vessel_class = ANY(%s))")
         params.append(spec["classes"])
+    near = await _near(conn, spec, "(SELECT geom FROM vessel_latest WHERE mmsi = r.mmsi)")
+    if near is None:
+        return -1
+    sql.append("AND " + near[0])
+    params += near[1]
     r = await _one(conn, " ".join(sql), params)
     return int(r["n"]) if r else -1
 
@@ -298,6 +335,11 @@ async def _fleet_speed(conn: Conn, spec: dict[str, Any]) -> int:
     if spec.get("classes"):
         sql.append("AND p.mmsi IN (SELECT mmsi FROM vessels WHERE vessel_class = ANY(%s))")
         params.append(spec["classes"])
+    near = await _near(conn, spec, "p.geom")
+    if near is None:
+        return -1
+    sql.append("AND " + near[0])
+    params += near[1]
     r = await _one(conn, " ".join(sql), params)
     return int(r["n"]) if r else -1
 
@@ -316,6 +358,11 @@ async def _fleet_port_calls(conn: Conn, spec: dict[str, Any]) -> int | dict[str,
         box, bp = _envelopes(spec["regions"], "p.center")
         sql.append(f"AND {box}")
         params += bp
+    near = await _near(conn, spec, "p.center")
+    if near is None:
+        return -1
+    sql.append("AND " + near[0])
+    params += near[1]
     r = await _one(conn, " ".join(sql), params)
     n = int(r["n"]) if r else -1
     if spec.get("port_name"):  # the port named in the sentence must be the counted port

@@ -179,6 +179,8 @@ def metric_name_for(verify: dict[str, Any]) -> str:
 
 
 def _short(v: Any) -> str:
+    if isinstance(v, dict) and "source" in v:  # a circle around a named place
+        return f"{v['source']}.{v.get('id')}.r{int(float(v.get('radius_m') or 0))}m"
     if isinstance(v, (list, tuple)):
         return "+".join(str(x) for x in v) or "all"
     return str(v)

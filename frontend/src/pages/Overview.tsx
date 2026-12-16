@@ -5,7 +5,7 @@ import { useNavigate } from "react-router-dom";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, LabelList, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api, fmt, type Envelope, type Page, type S } from "../api";
 import { REGIONS, useFilters } from "../Layout";
-import { BarSpark, Card, CardHeader, CLASS_COLOR, CountUp, ErrorBox, Insight, Meter, OTHER_COLOR, Radar, Segmented, SeverityBadge, Spinner, Stat, StatusPill } from "../ui";
+import { BarSpark, Card, CardHeader, CLASS_COLOR, CountUp, ErrorBox, Freshness, Insight, Meter, OTHER_COLOR, Radar, Segmented, SeverityBadge, Spinner, Stat, StatusPill } from "../ui";
 
 export const tooltipStyle = { borderRadius: 2, border: "1px solid rgb(var(--line-2))", background: "rgb(var(--panel-2))", color: "rgb(var(--ink))", boxShadow: "var(--shadow-pop)", fontSize: 12 };
 export const axisTick = { fill: "rgb(var(--ink-3))", fontSize: 10.5, fontFamily: "Geist Mono, monospace" };
@@ -16,8 +16,8 @@ interface WindowMetric { window_start: string; window_end: string; region: strin
 
 /** Headline KPIs across the top of the Command page. */
 function KpiStrip({ s, openCount }: { s: S["FleetSummary"]; openCount: number }) {
-  const lat = useQuery({ queryKey: ["latency"], refetchInterval: 5000, queryFn: () => api<{ p50_ms: number | null; p95_ms: number | null; samples: number }>("/health/latency") });
-  const models = useQuery({ queryKey: ["models"], queryFn: () => api<Envelope<S["ModelCardOut"][]>>("/models") });
+  const lat = useQuery({ queryKey: ["latency"], refetchInterval: 5000, refetchIntervalInBackground: true, queryFn: () => api<{ p50_ms: number | null; p95_ms: number | null; samples: number }>("/health/latency") });
+  const models = useQuery({ queryKey: ["models"], refetchInterval: 60_000, queryFn: () => api<Envelope<S["ModelCardOut"][]>>("/models") });
   const serving = new Set((models.data?.data ?? []).filter((m) => m.is_promoted).map((m) => m.name)).size;
   const items = [
     { icon: <RadarIcon size={12} />, label: "Active vessels", value: <CountUp value={s.active_vessels} />, sub: `${s.window} window` },
@@ -40,7 +40,7 @@ function KpiStrip({ s, openCount }: { s: S["FleetSummary"]; openCount: number })
   );
 }
 
-function ActiveVessels({ s }: { s: S["FleetSummary"] }) {
+function ActiveVessels({ s, updatedAt }: { s: S["FleetSummary"]; updatedAt?: number }) {
   const [by, setBy] = useState<"class" | "region">("class");
   const parts = useMemo(() => {
     if (by === "region") {
@@ -57,13 +57,14 @@ function ActiveVessels({ s }: { s: S["FleetSummary"] }) {
     <Card className="lg:col-span-5">
       <CardHeader icon={<RadarIcon size={12} />} title="Active vessels" sub={`Distinct vessels reporting in the ${s.window} window`}
         right={<StatusPill tone="good" pulse>Live</StatusPill>} />
+      <Freshness at={updatedAt} className="-mt-2 mb-3" />
       <div className="flex items-end gap-3">
         <CountUp value={s.active_vessels} className="num display text-[52px] leading-none" />
         <span className="mb-1.5 font-mono text-[11px] text-good">+{fmt.num(s.messages_per_min, 0)} reports/min</span>
       </div>
       <div className="mt-5"><Segmented value={by} onChange={setBy} options={[{ value: "class", label: "By class" }, { value: "region", label: "By region" }]} /></div>
       <div className="mt-5 flex h-2 gap-[2px]" role="img" aria-label="share of active vessels">
-        {parts.map((p, i) => <div key={p.key} title={`${p.label}: ${fmt.int(p.n)}`} className="h-full origin-left animate-growx"
+        {parts.map((p, i) => <div key={p.key} title={`${p.label}: ${fmt.int(p.n)}`} className="h-full origin-left animate-growx transition-[width] duration-700 ease-out"
           style={{ width: `${(p.n / total) * 100}%`, background: p.color, animationDelay: `${i * 90}ms` }} />)}
       </div>
       <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-4">
@@ -83,7 +84,7 @@ function ActiveVessels({ s }: { s: S["FleetSummary"] }) {
 
 function FeedHealth() {
   const [series, setSeries] = useState<{ t: string; v: number }[]>([]);
-  const h = useQuery({ queryKey: ["ingestion-health"], refetchInterval: 5000, queryFn: () => api<S["IngestionHealth"]>("/health/ingestion") });
+  const h = useQuery({ queryKey: ["ingestion-health"], refetchInterval: 5000, refetchIntervalInBackground: true, queryFn: () => api<S["IngestionHealth"]>("/health/ingestion") });
   const producer = h.data?.instances.find((i) => i.instance.endsWith("-producer"));
   const writer = h.data?.instances.find((i) => !i.instance.endsWith("-producer"));
   useEffect(() => {
@@ -168,7 +169,7 @@ function AnomalyPipeline({ s, open }: { s: S["FleetSummary"]; open: S["Anomaly"]
       <CardHeader icon={<Siren size={12} />} title="Anomaly pipeline" sub="From raw reports to findings that need an analyst" />
       <div className="grid gap-px border border-line bg-line sm:grid-cols-[150px_1fr]">
         <div className="grid gap-px bg-line">
-          <div className="bg-panel p-4"><Stat label="vessels flagged" value={fmt.pct(flaggedVessels / Math.max(1, s.active_vessels), 1)} /></div>
+          <div className="bg-panel p-4"><Stat label="vessels flagged" value={<><CountUp value={(flaggedVessels / Math.max(1, s.active_vessels)) * 100} decimals={1} />%</>} /></div>
           <div className="bg-panel p-4"><Stat label="open findings" value={<CountUp value={open.length} />} /></div>
         </div>
         <div className="bg-panel p-4">
@@ -179,7 +180,7 @@ function AnomalyPipeline({ s, open }: { s: S["FleetSummary"]; open: S["Anomaly"]
               const [a, b, c] = steps.map((x) => h(x.n));
               const k = 1 - i * 0.25;
               const path = `M0 ${45 - (a * k) / 2} C 80 ${45 - (a * k) / 2}, 70 ${45 - (b * k) / 2}, 150 ${45 - (b * k) / 2} S 230 ${45 - (c * k) / 2}, 300 ${45 - (c * k) / 2} L 300 ${45 + (c * k) / 2} C 230 ${45 + (c * k) / 2}, 220 ${45 + (b * k) / 2}, 150 ${45 + (b * k) / 2} S 70 ${45 + (a * k) / 2}, 0 ${45 + (a * k) / 2} Z`;
-              return <path key={i} d={path} fill="rgb(var(--ink))" opacity={o * 0.32} />;
+              return <path key={i} d={path} fill="rgb(var(--ink))" opacity={o * 0.32} style={{ transition: "d .9s cubic-bezier(.2,.7,.2,1)" }} />;
             })}
             <line x1="150" y1="0" x2="150" y2="90" stroke="rgb(var(--line-2))" strokeDasharray="2 3" />
           </svg>
@@ -225,7 +226,7 @@ function TrafficByRegion({ s }: { s: S["FleetSummary"] }) {
 function RollingWindows() {
   const { region } = useFilters();
   const q = useQuery({
-    queryKey: ["fleet-windows", region], refetchInterval: 30_000,
+    queryKey: ["fleet-windows", region], refetchInterval: 15_000, refetchIntervalInBackground: true,
     queryFn: () => api<Envelope<WindowMetric[]>>("/fleet/windows", { query: { minutes: 60, region: region === "all" ? undefined : region } }),
   });
   // Only completed windows: the newest ones are still filling and would understate traffic.
@@ -283,11 +284,11 @@ export default function Overview() {
   const { window, region } = useFilters();
   const bbox = REGIONS[region]?.bbox;
   const summary = useQuery({
-    queryKey: ["fleet-summary", window, bbox], refetchInterval: 30_000,
+    queryKey: ["fleet-summary", window, bbox], refetchInterval: 10_000, refetchIntervalInBackground: true,
     queryFn: () => api<Envelope<S["FleetSummary"]>>("/fleet/summary", { query: { window, bbox } }),
   });
   const open = useQuery({
-    queryKey: ["anomalies-open", bbox], refetchInterval: 30_000,
+    queryKey: ["anomalies-open", bbox], refetchInterval: 15_000, refetchIntervalInBackground: true,
     queryFn: () => api<Page<S["Anomaly"]>>("/anomalies", { query: { status: "open", bbox, limit: OPEN_LIMIT } }),
   });
   if (summary.isLoading) return <Spinner label="Loading fleet picture" />;
@@ -299,7 +300,7 @@ export default function Overview() {
   return (
     <div className="stagger grid gap-4 lg:grid-cols-12">
       <KpiStrip s={s} openCount={openList.length} />
-      <ActiveVessels s={s} />
+      <ActiveVessels s={s} updatedAt={summary.dataUpdatedAt} />
       <FeedHealth />
       <Recommended a={rec} />
       <AnomalyPipeline s={s} open={openList} />

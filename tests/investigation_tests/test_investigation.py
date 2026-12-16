@@ -111,7 +111,7 @@ def seeded() -> None:
     subprocess.run([sys.executable, "-m", "alembic", "-x", f"url={DSN}", "upgrade", "head"],
                    cwd=ROOT, check=True, capture_output=True)
     sql("TRUNCATE vessel_positions, vessel_latest, vessels, vessel_static_history, anomalies, risk_scores, "
-        "risk_history, investigations, port_calls, voyages, ports, api_users CASCADE")
+        "risk_history, investigations, port_calls, voyages, ports, places, api_users CASCADE")
     now = sql("SELECT date_trunc('second', now())")[0][0]
     sql("""INSERT INTO vessels (mmsi, name, imo, call_sign, vessel_class, flag_country, first_seen, last_seen)
            VALUES (%s, 'NORTHERN TEST', 9074729, 'MTST1', 'cargo', 'United Kingdom', %s, %s)""",
@@ -243,6 +243,42 @@ async def test_fleet_question_is_planned_answered_and_verified(seeded: None, mon
 
 
 @pytest.mark.asyncio
+async def test_question_near_a_named_place_counts_a_circle(seeded: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    from investigation.agents import run_investigation
+    from investigation.validator import validate
+
+    assert DSN
+    monkeypatch.setenv("AGENT_SIGNING_SECRET", SECRET)
+    sql("DELETE FROM places")
+    sql("""INSERT INTO places (id, name, ascii, country, country_name, admin1, population, lat, lon, geom) VALUES
+           (1, 'Testhaven', 'Testhaven', 'GB', 'United Kingdom', 'England', 5000, 50.1, -2.0,
+            ST_SetSRID(ST_MakePoint(-2.0, 50.1), 4326)::geography),
+           (2, 'Testhaven', 'Testhaven', 'JP', 'Japan', 'Wakayama', 9000, 33.7, 136.0,
+            ST_SetSRID(ST_MakePoint(136.0, 33.7), 4326)::geography)""")
+    # Two places share the name: the larger one is used unless the question names the country.
+    r = await run_investigation(DSN, str(uuid.uuid4()), "How busy is it near Testhaven?", None, "24h")
+    assert r["status"] == "validated"
+    total = r["report"]["claims"][0]
+    assert total["verify"]["near"] == {"source": "place", "id": 2, "radius_m": 37040.0, "radius": "20 nm"} and total["value"] == 0
+    assert any("2 places have this name" in x for x in r["report"]["scope"]["reading"])
+
+    r = await run_investigation(DSN, str(uuid.uuid4()), "How busy is it near Testhaven, England?", None, "24h")
+    assert r["status"] == "validated"
+    total = r["report"]["claims"][0]
+    assert total["verify"]["near"]["id"] == 1 and total["value"] == 1
+    assert "within 20 nm of Testhaven, England, United Kingdom" in total["text"]
+
+    # The validator takes the coordinates from the places table: pointing the claim at the other
+    # Testhaven, or giving it an absurd radius, is caught.
+    claims = [Claim.from_dict(c) for c in r["report"]["claims"]]
+    moved = next(c for c in claims if c.verify["type"] == "fleet_vessel_count")
+    moved.verify["near"] = {**moved.verify["near"], "id": 2}
+    async with await psycopg.AsyncConnection.connect(DSN, autocommit=True, row_factory=psycopg.rows.dict_row) as conn:
+        res = await validate(conn, [moved])
+    assert res["status"] == "blocked"
+
+
+@pytest.mark.asyncio
 async def test_llm_narrative_with_invented_numbers_is_rejected(seeded: None, monkeypatch: pytest.MonkeyPatch) -> None:
     from investigation import agents
 
@@ -360,3 +396,21 @@ async def test_api_unanswered_and_agent_activity(api: httpx.AsyncClient) -> None
     vh = {"Authorization": f"Bearer {tok['access_token']}"}
     assert (await api.get("/api/v1/agents/activity", headers=vh)).status_code == 200
     assert (await api.get("/api/v1/agents/activity")).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_place_is_read_from_the_analysts_words_when_a_rewrite_drops_it(seeded: None) -> None:
+    from investigation import fleet
+
+    assert DSN
+    sql("DELETE FROM places")
+    sql("""INSERT INTO places (id, name, ascii, country, country_name, admin1, population, lat, lon, geom) VALUES
+           (1, 'Testhaven', 'Testhaven', 'GB', 'United Kingdom', 'England', 5000, 50.1, -2.0,
+            ST_SetSRID(ST_MakePoint(-2.0, 50.1), 4326)::geography),
+           (2, 'Testhaven', 'Testhaven', 'JP', 'Japan', 'Wakayama', 9000, 33.7, 136.0,
+            ST_SetSRID(ST_MakePoint(136.0, 33.7), 4326)::geography)""")
+    async with await psycopg.AsyncConnection.connect(DSN, autocommit=True, row_factory=psycopg.rows.dict_row) as conn:
+        s = await fleet.plan(conn, "Traffic level near Testhaven", "24h", "how busy is it near testhaven, england?")
+        assert s.near and s.near["id"] == 1
+        s = await fleet.plan(conn, "Vessel traffic in the area", "24h", "how busy is it near testhaven, england?")
+        assert s.near and s.near["id"] == 1
