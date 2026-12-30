@@ -1,4 +1,6 @@
-"""Live AISStream receiver and frame processing, plus the ``python -m ingest`` entry point.
+"""Live AIS receiver and frame processing, plus the ``python -m ingest`` entry point.
+
+The feed is Open Waters AIS, whose ``/v0/stream`` uses aisstream.io's message format.
 
 * The receiver only reads frames and ``put_nowait``s them; it never awaits Kafka or the DB.
   A full queue drops the frame and increments ``dropped_queue_full``.
@@ -63,8 +65,10 @@ class AISStreamReceiver:
         backoff_initial_s: float = 1.0,
         backoff_max_s: float = 60.0,
         message_types: list[str] | None = None,
+        user_agent: str = "ais-client/1.0",
     ) -> None:
         self.url = url
+        self.user_agent = user_agent
         self._subscription = json.dumps({
             "APIKey": api_key,
             "BoundingBoxes": boxes,
@@ -82,12 +86,12 @@ class AISStreamReceiver:
         """One connection lifetime. Returns frames received; raises on failure."""
         self.session_frames = 0
         async with connect(self.url, max_size=2**22, open_timeout=20, ping_interval=20,
-                           ping_timeout=20, close_timeout=5) as ws:
-            # AISStream closes connections that do not subscribe within ~3 s.
+                           ping_timeout=20, close_timeout=5, user_agent_header=self.user_agent) as ws:
+            # The feed closes connections that do not subscribe within ~3 s.
             await ws.send(self._subscription)
             self.connections += 1
             self.metrics.connected = True
-            logger.info("connected to AISStream (connection #%d)", self.connections)
+            logger.info("connected to the AIS feed (connection #%d)", self.connections)
             while True:
                 try:
                     frame = await asyncio.wait_for(ws.recv(), timeout=self.idle_timeout_s)
@@ -120,7 +124,7 @@ class AISStreamReceiver:
             attempt = 0 if self.session_frames > 1 else attempt + 1
             self.metrics.on_reconnect(error)
             delay = backoff_delay(attempt, self.backoff_initial_s, self.backoff_max_s)
-            logger.warning("AISStream disconnected (%s); reconnecting in %.1fs", error, delay)
+            logger.warning("AIS feed disconnected (%s); reconnecting in %.1fs", error, delay)
             try:
                 await asyncio.wait_for(stop.wait(), timeout=delay)
             except TimeoutError:
@@ -168,7 +172,7 @@ class Processor:
         self.metrics.on_message(msg_type if isinstance(msg_type, str) else "unknown")
         if "error" in msg and msg_type is None:
             self.metrics.last_error = str(msg.get("error"))[:200]
-            logger.error("AISStream error frame: %s", self.metrics.last_error)
+            logger.error("AIS feed error frame: %s", self.metrics.last_error)
             return
         for rec in decode_message(msg, received_at):
             out: PositionFix | StaticReport | Reject
@@ -218,7 +222,7 @@ def main(argv: list[str] | None = None) -> None:
 
     from ingest.config import get_ingest_settings
 
-    parser = argparse.ArgumentParser(description="AISStream -> Kafka -> TimescaleDB ingestion.")
+    parser = argparse.ArgumentParser(description="Open Waters AIS -> Kafka -> TimescaleDB ingestion.")
     parser.add_argument("role", choices=["producer", "writer"])
     parser.add_argument("--duration", type=float, default=None, help="stop after N seconds")
     args = parser.parse_args(argv)

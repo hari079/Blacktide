@@ -1,4 +1,4 @@
-"""AISStream -> Kafka ``ais.raw``.
+"""Open Waters AIS -> Kafka ``ais.raw``.
 
 Frames are published untouched, keyed by MMSI, so every report from one vessel stays in order and
 the whole pipeline can be replayed. Validation and storage happen in ``ingest.consumer``.
@@ -16,7 +16,7 @@ from confluent_kafka import KafkaError, Producer
 from ingest.aisstream_client import AISStreamReceiver, QueueItem
 from ingest.config import IngestSettings
 from ingest.metrics import IngestionMetrics
-from ingest.regions import load_regions, subscription_boxes
+from ingest.regions import box_area, load_regions, subscription_boxes
 from ingest.writer import BatchWriter
 from ship_analytics.kafka import HEADER_RECEIVED_AT, TOPIC_RAW, KafkaSettings, ensure_topics
 from ship_analytics.logging import get_logger
@@ -89,9 +89,9 @@ class FramePublisher:
 
 async def run_producer(settings: IngestSettings, kafka: KafkaSettings, stop: asyncio.Event) -> IngestionMetrics:
     if settings.data_mode != "live":
-        raise RuntimeError("AISStream ingestion only runs with DATA_MODE=live")
-    if settings.aisstream_api_key is None or not settings.aisstream_api_key.get_secret_value():
-        raise RuntimeError("AISSTREAM_API_KEY is not set")
+        raise RuntimeError("live AIS ingestion only runs with DATA_MODE=live")
+    if settings.openwaters_token is None or not settings.openwaters_token.get_secret_value():
+        raise RuntimeError("SHIP_OPENWATERS_TOKEN is not set: create a token at openwaters.io/account/ais/tokens")
 
     await asyncio.to_thread(ensure_topics, kafka)
     regions = load_regions(settings.regions_file, settings.allow_global)
@@ -102,13 +102,14 @@ async def run_producer(settings: IngestSettings, kafka: KafkaSettings, stop: asy
     producer = Producer(kafka.producer_config("ais-producer"))
     publisher = FramePublisher(producer, metrics)
     status = BatchWriter(settings.database_url, metrics)  # used only for the health snapshot
+    boxes = subscription_boxes(regions)
     receiver = AISStreamReceiver(
-        settings.aisstream_url, settings.aisstream_api_key.get_secret_value(),
-        subscription_boxes(regions), queue, metrics,
+        settings.ais_url, settings.openwaters_token.get_secret_value(), boxes, queue, metrics,
+        user_agent=settings.ais_user_agent,
         idle_timeout_s=settings.idle_timeout_s, backoff_initial_s=settings.backoff_initial_s,
         backoff_max_s=settings.backoff_max_s,
     )
-    logger.info("producing to %s regions=%s", TOPIC_RAW, region_ids)
+    logger.info("producing to %s regions=%s area=%.0f sq deg", TOPIC_RAW, region_ids, box_area(boxes))
 
     async def status_loop() -> None:
         while not stop.is_set():

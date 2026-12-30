@@ -1,4 +1,4 @@
-"""Receiver against a local fake AISStream server: subscribe, drop, idle, outage."""
+"""Receiver against a local fake AIS feed server: subscribe, drop, idle, outage."""
 
 from __future__ import annotations
 
@@ -22,10 +22,12 @@ class FakeAISStream:
         self.script = script
         self.subscriptions: list[dict[str, Any]] = []
         self.connections = 0
+        self.user_agents: list[str | None] = []
 
     async def handler(self, ws: ServerConnection) -> None:
         sub = json.loads(await asyncio.wait_for(ws.recv(), timeout=3))
         self.subscriptions.append(sub)
+        self.user_agents.append(ws.request.headers.get("User-Agent") if ws.request else None)
         behaviour = self.script[min(self.connections, len(self.script) - 1)]
         self.connections += 1
         if behaviour == "error":
@@ -71,6 +73,7 @@ async def test_subscribes_and_reconnects_after_drop() -> None:
     assert sub["BoundingBoxes"] == [[[1.0, 2.0], [3.0, 4.0]]]
     assert "ShipStaticData" in sub["FilterMessageTypes"]
     assert "PositionReport" in sub["FilterMessageTypes"]
+    assert fake.user_agents[0] == "ais-client/1.0"  # the feed refuses unnamed clients
 
 
 @pytest.mark.asyncio

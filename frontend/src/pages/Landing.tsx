@@ -117,7 +117,7 @@ function LiveBento() {
           <div className="num display text-[52px] leading-none">
             {f.latency?.p50_ms != null ? <><CountUp value={f.latency.p50_ms} /><span className="text-[22px] text-ink-3"> ms</span></> : "—"}
           </div>
-          <div className="mt-2 text-[12px] text-ink-3">median, from the AISStream socket to the API</div>
+          <div className="mt-2 text-[12px] text-ink-3">median, from the AIS feed socket to the API</div>
         </div>
         <div className="mt-4 flex justify-between border-t border-line pt-3 font-mono text-[11px] text-ink-3">
           <span>P95 {fmt.num(f.latency?.p95_ms, 0)} ms</span><span>P99 {fmt.num(f.latency?.p99_ms, 0)} ms</span><span>{fmt.int(f.latency?.samples)} samples</span>
@@ -178,7 +178,7 @@ function Glyph({ k }: { k: number }) {
   );
 }
 
-const PIPELINE = ["AISStream", "Producer", "Kafka ais.raw", "Writer", "TimescaleDB", "API · WebSocket"];
+const PIPELINE = ["Open Waters AIS", "Producer", "Kafka ais.raw", "Writer", "TimescaleDB", "API · WebSocket"];
 
 // The agent picture on the landing page: a question travelling through the agents.
 const AGENT_NODES: [string, number, number][] = [
@@ -371,7 +371,7 @@ export default function Landing() {
       <footer className="mt-10 border-t border-line">
         <div className="mx-auto flex max-w-[1280px] flex-wrap items-center justify-between gap-4 px-5 py-8 text-[12px] text-ink-3">
           <div className="flex items-center gap-2 text-ink-2"><Logo size={16} /> Blacktide</div>
-          <div>Live data: AISStream · Historical: Danish Maritime Authority · Map © OpenStreetMap contributors, © CARTO</div>
+          <div>Live data: Open Waters AIS (Kystverket NLOD, BarentsWatch, Digitraffic CC BY 4.0, AISHub, volunteers) · Historical: Danish Maritime Authority · Map © OpenStreetMap contributors, © CARTO</div>
         </div>
       </footer>
     </div>

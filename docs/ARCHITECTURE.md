@@ -4,7 +4,7 @@
 
 ```text
                      ┌───────────────┐
- AISStream ─ WSS ──► │   producer    │  python -m ingest producer
+ OpenWaters  WSS ──► │   producer    │  python -m ingest producer
                      └───────┬───────┘
                              │ raw frames, key = MMSI, header = received_at
                              ▼
@@ -40,7 +40,7 @@ The analytics worker reads TimescaleDB on a schedule and writes findings and ris
 
 | Service | Command | Purpose | State |
 |---|---|---|---|
-| `producer` | `python -m ingest producer` | AISStream to `ais.raw` | None |
+| `producer` | `python -m ingest producer` | Open Waters AIS to `ais.raw` | None |
 | `writer` | `python -m ingest writer` | Validate, store, publish `ais.clean` | Kafka offsets |
 | `api` | `uvicorn services.api.main:app` | REST, WebSocket, auth | None |
 | `analytics-worker` | `python -m analytics.worker --jobs …` | Detectors, baselines, collision and rendezvous checks | TimescaleDB |
@@ -54,7 +54,7 @@ The analytics worker reads TimescaleDB on a schedule and writes findings and ris
 
 ### Why raw frames go to Kafka untouched
 
-`ais.raw` holds exactly what AISStream sent. If a validation rule changes or a bug is found, resetting the `ais-writer` group replays the last three days.
+`ais.raw` holds exactly what the feed sent. If a validation rule changes or a bug is found, resetting the `ais-writer` group replays the last three days.
 
 ### Why writes come before publishing
 
@@ -90,5 +90,5 @@ The key is the MMSI, so each vessel's reports stay in order. That ordering matte
 - Secrets come from `.env` only, with no defaults in Compose or code.
 - Every published port binds to `127.0.0.1`.
 - Containers run as non-root users.
-- The AISStream key stays in the `producer` service and is never logged.
+- The Open Waters token stays in the `producer` service and is never logged.
 - Kafka uses `PLAINTEXT` on Docker's private network. Set `SHIP_KAFKA_SECURITY_PROTOCOL=SASL_SSL` if brokers sit on a real network.

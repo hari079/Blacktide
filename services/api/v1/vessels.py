@@ -462,7 +462,7 @@ async def vessel_analytics(
     payload, _voyages = await compute_vessel_analytics(conn, mmsi, window, await place_index(conn))
     data = VesselAnalytics.model_validate(payload)
     await store_snapshot(conn, mmsi, window, data.model_dump(mode="json", by_alias=True), data.method)
-    notes = ["AIS gaps reflect missing reception; AISStream terrestrial coverage is uneven, so a gap is "
+    notes = ["AIS gaps reflect missing reception; terrestrial coverage is uneven, so a gap is "
              "not by itself evidence of a transponder being switched off. Anomalies (GET /anomalies) only "
              "flag gaps after coverage and boundary checks."]
     if data.data_completeness.fixes == 0:

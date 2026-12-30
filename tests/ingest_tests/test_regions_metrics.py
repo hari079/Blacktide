@@ -6,7 +6,7 @@ import pytest
 
 from ingest.aisstream_client import backoff_delay
 from ingest.metrics import RateMeter
-from ingest.regions import load_regions, region_of, subscription_boxes
+from ingest.regions import box_area, load_regions, region_of, subscription_boxes
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -22,6 +22,25 @@ def test_default_regions_file() -> None:
     assert region_of(regions, 50.9, -1.3) == "english_channel"
     assert region_of(regions, 55.7, 12.6) == "danish_straits"
     assert region_of(regions, -40, 0) == "outside"
+
+
+def test_default_subscription_fits_the_free_feed_tier() -> None:
+    regions = load_regions(ROOT / "config" / "regions.yaml")
+    # Open Waters rejects the whole subscription above 400 square degrees.
+    assert box_area(subscription_boxes(regions)) <= 400
+    for region in regions:
+        assert region.subscribe, f"{region.id} would request its full box"
+        for (lat_min, lon_min), (lat_max, lon_max) in region.subscribe:
+            assert region.contains(lat_min, lon_min) and region.contains(lat_max, lon_max)
+
+
+def test_subscribe_boxes_replace_the_region_box_for_the_feed_only(tmp_path: Path) -> None:
+    f = tmp_path / "r.yaml"
+    f.write_text("regions:\n  - id: x\n    name: X\n    boxes: [[[0, 0], [10, 10]]]\n    subscribe: [[[1, 1], [2, 3]]]\n")
+    regions = load_regions(f)
+    assert subscription_boxes(regions) == [[[1.0, 1.0], [2.0, 3.0]]]
+    assert box_area(subscription_boxes(regions)) == 2
+    assert region_of(regions, 9, 9) == "x"
 
 
 def test_global_requires_flag(tmp_path: Path) -> None:

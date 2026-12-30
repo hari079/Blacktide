@@ -41,7 +41,7 @@ analysts' questions with a team of agents whose every claim is re-checked agains
 
 ```text
                     ┌──────────────┐
-  AISStream (WSS) ─►│   producer   │─► Kafka  ais.raw ──────────────┐
+  Open Waters WSS ─►│   producer   │─► Kafka  ais.raw ──────────────┐
                     └──────────────┘                                ▼
                                                             ┌──────────────┐
                                      ais.invalid / ais.dlq ◄│    writer    │─► TimescaleDB + PostGIS
@@ -64,7 +64,7 @@ analysts' questions with a team of agents whose every claim is re-checked agains
 
 | Topic | Partitions | Retention | Purpose |
 |---|---|---|---|
-| `ais.raw` | 6 | 3 days | Untouched AISStream frames, kept for replay |
+| `ais.raw` | 6 | 3 days | Untouched feed frames, kept for replay |
 | `ais.clean` | 6 | 1 day | Validated positions, keyed by MMSI so each ship's reports stay in order |
 | `ais.invalid` | 3 | 7 days | Reports that failed validation, with the reason |
 | `ais.dlq` | 3 | 14 days | Frames that crashed processing (dead-letter queue) |
@@ -77,7 +77,7 @@ Topics are created by code with explicit partitions and retention; automatic top
 
 | Service | Role |
 |---|---|
-| `producer` | Subscribes to the AISStream WebSocket and publishes raw frames to `ais.raw` |
+| `producer` | Subscribes to the Open Waters AIS WebSocket and publishes raw frames to `ais.raw` |
 | `writer` | Decodes and validates, writes positions to TimescaleDB, publishes `ais.clean` / `ais.invalid` / `ais.dlq` |
 | `spark` | Structured Streaming over `ais.clean`: per-region 5-minute windows into `ais.metrics` |
 | `analytics-worker` | Runs the detectors and baselines, stores findings with their full evidence |
@@ -124,7 +124,7 @@ Details: [docs/INVESTIGATIONS.md](docs/INVESTIGATIONS.md).
 
 ## Quick start
 
-**Requirements:** Docker Desktop, Node.js 20+, an [AISStream](https://aisstream.io) API key, and optionally
+**Requirements:** Docker Desktop, Node.js 20+, a free [Open Waters AIS](https://openwaters.io/ais/) token, and optionally
 [Ollama](https://ollama.com) for the language-model features.
 
 1. **Configure.** Copy the template and fill in every required value. Generate secrets with
@@ -184,7 +184,7 @@ Settings come from `.env` (never committed). The most important:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `SHIP_AISSTREAM_API_KEY` | required | AISStream key; used server-side only |
+| `SHIP_OPENWATERS_TOKEN` | required for live data | Open Waters AIS token; used server-side only |
 | `POSTGRES_PASSWORD`, `SHIP_JWT_SECRET`, `AGENT_SIGNING_SECRET` | required | Database password, login token secret, agent message signing secret |
 | `SHIP_LLM_PROVIDER` / `SHIP_LLM_MODEL` / `SHIP_LLM_BASE_URL` | `ollama` / `qwen2.5:3b` / `http://host.docker.internal:11434` | Local language model |
 | `AGENT_PLANNER`, `AGENT_REASONER` | `llm` | `llm` or `rules`: who writes the task plan and picks each sub-agent's next tool |
@@ -241,7 +241,8 @@ python -m pytest tests --ignore=tests/spark_tests
 
 ## Limitations
 
-- **Coverage.** The free AISStream feed has gaps; small craft may report only every few minutes. A track line
+- **Coverage.** The free Open Waters tier covers 400 square degrees, so each region subscribes only to its busiest
+  waters (`subscribe` in `config/regions.yaml`). The feed has gaps; small craft may report only every few minutes. A track line
   joins reports with straight segments, so it can cross land between sparse reports (shown dashed above 10 minutes).
 - **Forecasts.** When the last 30 minutes of track have gaps, the forecast falls back to dead reckoning, which
   assumes the last speed, course and turn rate continue.
@@ -254,7 +255,9 @@ python -m pytest tests --ignore=tests/spark_tests
 
 ## Data sources and credits
 
-- Live AIS: [AISStream](https://aisstream.io)
+- Live AIS: [Open Waters AIS](https://openwaters.io/ais/), with data from the Norwegian Coastal Administration
+  (NLOD), BarentsWatch, Digitraffic / Fintraffic (CC BY 4.0), AISHub and volunteer receivers. Before 31 December
+  2026: [aisstream.io](https://aisstream.io)
 - Historical AIS for training: [Danish Maritime Authority](http://aisdata.ais.dk/)
 - Basemaps: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, © [CARTO](https://carto.com/)
 - Place names: [GeoNames](https://www.geonames.org/) (CC BY 4.0)

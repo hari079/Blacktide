@@ -66,7 +66,7 @@ INVESTIGATION_AGENTS: list[dict[str, Any]] = [
 # Always-on agents that collect and analyse the data the investigation agents read.
 DATA_AGENTS: list[dict[str, Any]] = [
     {"id": "producer", "name": "Receiver", "kind": "ingestion", "every_s": 5,
-     "role": "Receives live AIS messages from AISStream for 15 regions and publishes them to Kafka."},
+     "role": "Receives live AIS messages from Open Waters for 15 regions and publishes them to Kafka."},
     {"id": "writer", "name": "Writer", "kind": "ingestion", "every_s": 5,
      "role": "Validates each message, stores positions in TimescaleDB, and passes clean data on."},
     {"id": "spark", "name": "Stream processor", "kind": "spark", "every_s": 120,

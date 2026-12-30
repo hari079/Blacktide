@@ -1,7 +1,7 @@
 # AquaTrace live stack. Secrets come from .env (see .env.example); there are no defaults for them.
 #
-#   AISStream -> producer -> Kafka ais.raw -> writer -> TimescaleDB
-#                                               `-> Kafka ais.clean -> api (WebSocket), spark
+#   Open Waters AIS -> producer -> Kafka ais.raw -> writer -> TimescaleDB
+#                                                     `-> Kafka ais.clean -> api (WebSocket), spark
 name: aquatrace
 
 x-app: &app
@@ -87,12 +87,14 @@ services:
         condition: service_healthy
 
   producer:
-    # AISStream -> Kafka ais.raw. Regions: config/regions.yaml.
+    # Open Waters AIS -> Kafka ais.raw. Regions: config/regions.yaml.
     <<: *app
     command: python -m ingest producer
     environment:
       <<: *env
-      SHIP_AISSTREAM_API_KEY: ${SHIP_AISSTREAM_API_KEY:?Set SHIP_AISSTREAM_API_KEY in .env}
+      # Optional here so the rest of the stack still starts without it; the producer logs what is missing.
+      SHIP_OPENWATERS_TOKEN: ${SHIP_OPENWATERS_TOKEN:-}
+      SHIP_AIS_USER_AGENT: ${SHIP_AIS_USER_AGENT:-ais-client/1.0}
     depends_on:
       kafka:
         condition: service_healthy

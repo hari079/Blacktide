@@ -67,7 +67,7 @@ async def fleet_summary(
     return Envelope[FleetSummary](data=data, meta=make_meta(
         "aisstream", totals["newest"], window=window,
         notes=["messages_per_min counts accepted position reports.",
-               "Coverage reflects AISStream receiver density, not true traffic."]))
+               "Coverage reflects AIS receiver density, not true traffic."]))
 
 
 @router.get("/windows", response_model=Envelope[list[WindowMetric]],

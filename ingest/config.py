@@ -2,7 +2,7 @@
 
 Kept separate from the API ``Settings`` so the ingestion process does not need
 API-only secrets (JWT). Every field accepts the plain name from the spec
-(``AISSTREAM_API_KEY``) and the repository's ``SHIP_`` prefixed form.
+(``OPENWATERS_TOKEN``) and the repository's ``SHIP_`` prefixed form.
 """
 
 from __future__ import annotations
@@ -21,10 +21,11 @@ def _env(name: str) -> AliasChoices:
 class IngestSettings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
 
-    aisstream_api_key: SecretStr | None = Field(default=None, validation_alias=_env("AISSTREAM_API_KEY"))
-    aisstream_url: str = Field(
-        default="wss://stream.aisstream.io/v0/stream", validation_alias=_env("AISSTREAM_URL")
-    )
+    # Open Waters serves aisstream.io's wire format (aisstream.io itself closed on 31 December 2026).
+    openwaters_token: SecretStr | None = Field(default=None, validation_alias=_env("OPENWATERS_TOKEN"))
+    ais_url: str = Field(default="wss://ais.openwaters.io/v0/stream", validation_alias=_env("AIS_URL"))
+    # Open Waters asks clients to name themselves and give a contact URL or email.
+    ais_user_agent: str = Field(default="ais-client/1.0", validation_alias=_env("AIS_USER_AGENT"))
     database_url: str = Field(
         default="postgresql://ship@127.0.0.1:5433/ship",
         validation_alias=_env("DATABASE_URL"),

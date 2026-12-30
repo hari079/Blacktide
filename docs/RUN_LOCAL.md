@@ -46,7 +46,7 @@ docker compose up -d --build
 
 ## Check that it is working
 
-Latency from the AISStream socket to the API:
+Latency from the AIS feed socket to the API:
 
 ```bash
 curl http://127.0.0.1:8000/api/v1/health/latency
@@ -180,6 +180,6 @@ docker run --rm -v "$PWD/tests:/opt/ship/tests:ro" -u root aquatrace-spark:lates
 |---|---|---|
 | Dashboard is blank | Dev server lost its API proxy after files changed | Restart `npm --prefix frontend run dev` |
 | `POSTGRES_PASSWORD` error on start | `.env` is incomplete | Compare it with `.env.example` |
-| No live vessels | `producer` is down or the AISStream key is invalid | `docker compose logs producer` |
+| No live vessels | `producer` is down or the Open Waters token is missing or invalid | `docker compose logs producer` |
 | Consumer `LAG` keeps growing | `writer` is down or the database is slow | `docker compose logs writer` |
 | Kafka commands fail in Git Bash | Git Bash rewrites `/opt/...` paths | Use PowerShell, or set `MSYS_NO_PATHCONV=1` |

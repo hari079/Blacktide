@@ -96,7 +96,7 @@ function FeedHealth() {
   const ok = h.data?.status === "ok";
   return (
     <Card className="lg:col-span-4">
-      <CardHeader icon={<Workflow size={12} />} title="Feed health" sub="AISStream messages per second, rolling 60 s"
+      <CardHeader icon={<Workflow size={12} />} title="Feed health" sub="AIS messages per second, rolling 60 s"
         right={<StatusPill tone={ok ? "good" : "warning"} pulse>{h.data?.status ?? "…"}</StatusPill>} />
       {h.isLoading ? <Spinner /> : h.error ? <ErrorBox error={h.error} /> : (
         <>
@@ -216,7 +216,7 @@ function TrafficByRegion({ s }: { s: S["FleetSummary"] }) {
         </ResponsiveContainer>
       </div>
       {top && <Insight action="Coverage notes" to="/models">
-        {top.name} carries <b className="font-medium text-ink">{fmt.pct(top.vessels / total)}</b> of observed vessels; low counts elsewhere reflect AISStream receiver coverage.
+        {top.name} carries <b className="font-medium text-ink">{fmt.pct(top.vessels / total)}</b> of observed vessels; low counts elsewhere reflect AIS receiver coverage.
       </Insight>}
     </Card>
   );

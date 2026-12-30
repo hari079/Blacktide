@@ -1,4 +1,4 @@
-"""Config-driven AISStream bounding boxes (``config/regions.yaml``)."""
+"""Config-driven regions and feed subscription boxes (``config/regions.yaml``)."""
 
 from __future__ import annotations
 
@@ -16,14 +16,21 @@ class Region(BaseModel):
     enabled: bool = True
     global_: bool = False
     boxes: list[Box]
+    # Smaller boxes to request from the feed, whose free tier caps the total area. Empty: use ``boxes``.
+    subscribe: list[Box] = []
 
     model_config = {"populate_by_name": True}
 
     @field_validator("boxes")
     @classmethod
-    def _valid_boxes(cls, boxes: list[Box]) -> list[Box]:
+    def _has_box(cls, boxes: list[Box]) -> list[Box]:
         if not boxes:
             raise ValueError("region needs at least one box")
+        return boxes
+
+    @field_validator("boxes", "subscribe")
+    @classmethod
+    def _valid_boxes(cls, boxes: list[Box]) -> list[Box]:
         for (lat_min, lon_min), (lat_max, lon_max) in boxes:
             if not (-90 <= lat_min < lat_max <= 90):
                 raise ValueError(f"bad latitude range {lat_min}..{lat_max}")
@@ -58,7 +65,12 @@ def load_regions(path: str | Path, allow_global: bool = False) -> list[Region]:
 
 
 def subscription_boxes(regions: list[Region]) -> list[list[list[float]]]:
-    return [[list(b[0]), list(b[1])] for r in regions for b in r.boxes]
+    return [[list(b[0]), list(b[1])] for r in regions for b in (r.subscribe or r.boxes)]
+
+
+def box_area(boxes: list[list[list[float]]]) -> float:
+    """Total square degrees, the unit the feed's area cap uses."""
+    return sum((b[1][0] - b[0][0]) * (b[1][1] - b[0][1]) for b in boxes)
 
 
 def region_of(regions: list[Region], lat: float, lon: float) -> str:
